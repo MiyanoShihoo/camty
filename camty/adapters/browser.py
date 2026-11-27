@@ -197,6 +197,21 @@ def _value_digest(value) -> str:
     return str(value)[:MAX_VALUE_DIGEST]
 
 
+def _act(fn, page, attempts: int = 2):
+    """选择器类动作的超时单次重试（DOM 时序抖动）。
+
+    第八轮实录：页面跳转后选择器未就绪的 TimeoutError 直接报废整个动作序列
+    （T16 多轮重置接管死于单次点击超时）——重试一次，其余异常照常上抛。
+    """
+    for i in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - 只对选择器超时重试
+            if i == attempts - 1 or type(exc).__name__ != "TimeoutError":
+                raise
+            page.wait_for_timeout(1500)
+
+
 def _action_digest(kind: str, target: str | None = None, value=None) -> str:
     """单动作紧凑摘要：目标全可见（URL/选择器/键名），值截断。
 
@@ -440,23 +455,23 @@ class BrowserActionAdapter(ToolAdapter):
                         elif kind == "fill":
                             tgt = str(act["selector"])
                             val = str(act.get("value", ""))
-                            page.fill(tgt, val, timeout=timeout)
+                            _act(lambda: page.fill(tgt, val, timeout=timeout), page)
                             log.append({"type": "fill", "selector": tgt})
                         elif kind == "click":
                             tgt = str(act["selector"])
-                            page.click(tgt, timeout=timeout)
+                            _act(lambda: page.click(tgt, timeout=timeout), page)
                             log.append({"type": "click", "selector": tgt})
                         elif kind == "press":
                             val = str(act.get("key", "Enter"))
                             tgt = str(act["selector"]) if act.get("selector") else None
                             if tgt:
-                                page.press(tgt, val, timeout=timeout)
+                                _act(lambda: page.press(tgt, val, timeout=timeout), page)
                             else:
                                 page.keyboard.press(val)
                             log.append({"type": "press", "key": val})
                         elif kind == "wait_selector":
                             tgt = str(act["selector"])
-                            page.wait_for_selector(tgt, timeout=timeout)
+                            _act(lambda: page.wait_for_selector(tgt, timeout=timeout), page)
                             log.append({"type": "wait_selector", "selector": tgt})
                         elif kind == "wait":
                             val = int(act.get("ms", 1000))

@@ -638,5 +638,66 @@ class TestEvidenceSearch(unittest.TestCase):
         self.assertIn("activity", sources)
 
 
+# ---------------------------------------------------------------------------
+# browser-action 选择器超时单次重试（第八轮 T16 死因的机械加固）
+# ---------------------------------------------------------------------------
+
+class TestSelectorRetry(unittest.TestCase):
+    def test_timeout_retried_once_then_succeeds(self):
+        from camty.adapters.browser import _act
+
+        class TimeoutError(Exception):
+            pass
+
+        calls = []
+
+        def flaky():
+            calls.append(1)
+            if len(calls) == 1:
+                raise TimeoutError("selector timeout")
+            return "ok"
+
+        class FakePage:
+            def wait_for_timeout(self, ms):
+                pass
+
+        self.assertEqual(_act(flaky, FakePage()), "ok",
+                         "选择器超时应重试一次而不是直接报废")
+        self.assertEqual(len(calls), 2)
+
+    def test_persistent_timeout_raises(self):
+        from camty.adapters.browser import _act
+
+        class TimeoutError(Exception):
+            pass
+
+        def always_timeout():
+            raise TimeoutError("timeout")
+
+        class FakePage:
+            def wait_for_timeout(self, ms):
+                pass
+
+        with self.assertRaises(TimeoutError):
+            _act(always_timeout, FakePage())
+
+    def test_non_timeout_error_raises_immediately(self):
+        from camty.adapters.browser import _act
+
+        calls = []
+
+        def broken():
+            calls.append(1)
+            raise ValueError("nav error")
+
+        class FakePage:
+            def wait_for_timeout(self, ms):
+                pass
+
+        with self.assertRaises(ValueError):
+            _act(broken, FakePage())
+        self.assertEqual(len(calls), 1, "非超时异常不重试")
+
+
 if __name__ == "__main__":
     unittest.main()

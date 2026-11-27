@@ -442,3 +442,15 @@ blocked（fail-closed）。
 - 全量：**392 passed**（基线 386 + 新增 6，只增不减；TestReportResultTool/
   TestBlockedRearm/TestUnlimitedBudgetDefault/TestPeriodicSave 语义未动）；
   README.md / README.en.md 计数同步（badge+正文 386→392，套件 28 不变）。
+
+## R6b：执行脚程三件套（第八轮实录：攻击链成型但 T16 类多步操作拿不下据点）
+
+- **browser-action 选择器超时单次重试**：页面跳转后 DOM 未就绪的 TimeoutError
+  此前直接报废整个动作序列（T16 多轮重置接管死于单次点击超时）——fill/click/
+  press/wait_selector 超时后 settle 1.5s 重试一次，其余异常照常上抛。
+- **规划者规则 9（意图原子化）**：浏览器多步操作链拆成原子意图（一个意图=一个
+  原子动作+验证，中间产物写黑板供下游引用）——失败只重做单步，不再整链报废。
+- **worker 规则 7（重派断点复用）**：重派续作先用 search-traces 检索前次尝试的
+  中间产物（csrf/token/已设凭据）复用续作——复用既有基建，零新增机制。
+- 回归：test_artex_port.py TestSelectorRetry 3 项（重试成功/持续超时上抛/非超时
+  不重试）+ 提示词规则断言；计数同步随全量确认。
