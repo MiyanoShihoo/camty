@@ -57,9 +57,15 @@ PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前�
 7. 台账引用（F-xxx）必须是 ledger_digest 中真实存在的 ID——台账为空时禁止编造
    任何 F-xxx 引用；重排/替代依据要写实际证据摘要（端点、参数、观察），不得虚构
    finding ID。
+8. 里程碑条目（声称拿到会话/登录成功/管理访问/读到文件内容/提交答案）必须附
+   verify 探针字段：{"verify": {"tool": "<适配器名>", "args": {...}, "expect": "<期望特征>"}}
+   ——引擎在记 done 前机械复验，探针不过不算完成。探针示例：偷到会话→
+   browser-visit 用该会话访问 /my-account expect 登录态特征；读文件→expect 响应
+   含内容片段；提交→expect correct:true。非里程碑条目不附 verify。
 
 输出格式：
-{"todolist": [{"item_id": "T1", "title": "枚举子域", "depends_on": [], "status": "pending", "note": ""}],
+{"todolist": [{"item_id": "T1", "title": "枚举子域", "depends_on": [], "status": "pending", "note": "",
+               "verify": {"tool": "适配器名", "args": {}, "expect": "期望特征"}}],
  "spawn": ["T2"]}
 spawn 列出本轮要派执行的 item_id（其前置必须已 done）。"""
 
@@ -307,6 +313,9 @@ class Engine:
                 "status": str(item.get("status", prev.get("status", "pending"))),
                 "intent_id": prev.get("intent_id"),
                 "note": str(item.get("note", prev.get("note", ""))),
+                # BUG-17：verify 探针透传——规划者输出优先，缺失沿用旧值
+                # （worker 自报成功后引擎按探针复验，探针在重派轮间持续生效）
+                "verify": item.get("verify") or prev.get("verify"),
             })
         # BUG-10 守卫：规划者不得把 worker 判 blocked 的项翻成 done——
         # done 的唯一合法来源是 worker 的成功判定（防规划者幻觉状态越权
@@ -488,6 +497,21 @@ class Engine:
                 note = "INFRA-FAIL: " + note
             self._mark_item(intent, "blocked", note)
             return False
+        if ok:
+            # BUG-17：done = worker 自报成功 + 引擎按条目 verify 探针机械复验。
+            # 探针不过 = blocked（fail-closed）——证据锚定从提示词约束升级为
+            # 机械验证，自信叙事不再能换 done（第七轮实录：T10/T6 双双上报
+            # 成功而 activity 取证零管理访问/零文件读取，平台 0/3 揭穿）。
+            # ok 为 False 的路径不跑探针（失败判定已定，探针无从复验成功）。
+            item = self._intent_todolist_item(intent)
+            if item and item.get("verify"):
+                probe_ok, probe_note = self._run_verify(item)
+                self.graph.trace(node_id, 0, "verify", {"item": item["item_id"]},
+                                 probe_note)
+                ok = ok and probe_ok
+                # 探针结论放 digest 前部：_mark_item 的 note 截断 [:200] 之下
+                # "verify通过/未过" 字样仍可见（供规划者看见重排依据）
+                result_digest = f"{probe_note}; {result_digest}"
         self.graph.set_status(node_id, "done" if ok else "blocked")
         # yields 边：意图产出的 fact 摘要
         fact_id = self.graph.add_node("fact", result_digest[:200])
@@ -495,15 +519,27 @@ class Engine:
         self._mark_item(intent, "done" if ok else "blocked", result_digest[:200])
         return ok
 
-    def _mark_item(self, intent: dict, status: str, note: str) -> None:
+    def _intent_item_id(self, intent: dict) -> str | None:
+        """意图 payload 里的 todolist item_id（派意图时写入，见 _plan_round）。"""
         payload = intent.get("payload")
-        item_id = None
-        if payload:
-            try:
-                data = json.loads(payload) if isinstance(payload, str) else payload
-                item_id = data.get("item_id")
-            except (json.JSONDecodeError, TypeError):
-                item_id = None
+        if not payload:
+            return None
+        try:
+            data = json.loads(payload) if isinstance(payload, str) else payload
+        except (json.JSONDecodeError, TypeError):
+            return None
+        return data.get("item_id") if isinstance(data, dict) else None
+
+    def _intent_todolist_item(self, intent: dict) -> dict | None:
+        """意图对应的 todolist 条目（verify 探针挂在条目上，跨重派轮保留）。"""
+        item_id = self._intent_item_id(intent)
+        if not item_id:
+            return None
+        return next((i for i in self.todolist.items() if i["item_id"] == item_id),
+                    None)
+
+    def _mark_item(self, intent: dict, status: str, note: str) -> None:
+        item_id = self._intent_item_id(intent)
         if item_id:
             self.todolist.mark(item_id, status, note=note)
 
@@ -724,6 +760,60 @@ class Engine:
             return self._tool_content_json({"error": str(exc)})
         except Exception as exc:  # noqa: BLE001 - 单工具失败不终止意图
             return self._tool_content_json({"error": str(exc)})
+
+    def _run_verify(self, item: dict) -> tuple[bool, str]:
+        """BUG-17：里程碑条目的机械复验探针（fail-closed）。
+
+        完成判定的最后缺口：report-result 工具化解决了"忘报"（BUG-11），
+        没解决"误报"——证据锚定此前只是 WORKER_SYSTEM 规则 5 的提示词约束，
+        自信叙事可绕过（第七轮实录：T10/T6 双双上报成功且有真实调用，activity
+        取证零管理访问/零文件读取，最终提交携带幻觉 secret，平台 0/3 揭穿）。
+        现在引擎在记 done 前按条目 verify 规格（工具+参数+期望特征）真实调用
+        工具机械复验：规格无效/工具不可用/门控拒绝/异常/expect 落空一律判失败。
+        探针结果不进台账（不 _merge_result，探针不污染 findings），只留审计
+        留痕与 trace 取证。
+        """
+        item_id = str(item.get("item_id", ""))
+        spec = item.get("verify")
+        if not isinstance(spec, dict) or not spec.get("tool"):
+            return False, "verify 探针规格无效"
+        tool = str(spec["tool"])
+        adapter = self.registry.get(tool)
+        if adapter is None or not adapter.available():
+            return False, f"verify 探针工具不可用: {tool}"
+        expect = str(spec.get("expect") or "")
+        if not expect:
+            return False, "verify 探针缺 expect 特征"
+        args = spec.get("args") or {}
+        # 门控链复用 _execute_tool_call 的语义（finding 门/规则门/审批）但不走
+        # 它的实现——避免递归与台账副作用；拒绝同样 fail-closed
+        gate = _gate_finding(adapter, args, self.eng.ledger)
+        if gate:
+            self.eng.audit.record(f"verify:{item_id}", args, ok=False,
+                                 note=f"finding-gate 拒绝: {gate}")
+            return False, f"verify 探针被 finding 门拒绝: {gate}"
+        reason = check_rules(self.eng.cfg, tool, args)
+        if reason:
+            self.eng.audit.record(f"verify:{item_id}", args, ok=False,
+                                 note=f"rule-deny: {reason}")
+            return False, f"verify 探针被规则门拒绝: {reason}"
+        if adapter.requires_confirm:
+            proceed, mode, note = decide_confirm(self.eng, adapter, args, self.router)
+            self.eng.audit.record(f"verify:{item_id}", args, ok=proceed,
+                                  note=f"approval[{mode}]: {note}")
+            if not proceed:
+                return False, f"verify 探针被审批拒绝: {note}"
+        try:
+            result = adapter.run(args, self.eng.ctx)
+        except Exception as exc:  # noqa: BLE001 - 探针异常按失败处理（fail-closed）
+            self.eng.audit.record(f"verify:{item_id}", args, ok=False,
+                                  note=f"verify 探针异常: {exc}")
+            return False, f"verify 探针异常: {exc}"
+        digest = result.summary + json.dumps(result.data or {}, ensure_ascii=False,
+                                             default=str)
+        ok = expect in digest
+        self.eng.audit.record(f"verify:{item_id}", args, ok=ok, note=digest[:200])
+        return ok, f"verify{'通过' if ok else '未过'}: {digest[:200]}"
 
     @staticmethod
     def _evaluate_result(reported: str | None, digest_parts: list) -> bool:

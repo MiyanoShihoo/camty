@@ -8,12 +8,15 @@ BUG-09（标记验证 fail-closed）、BUG-10（规划者翻案守卫）、BUG-1
 依赖饿死 → 重臂回收 + 预算耗尽标注 + 乒乓守卫）、BUG-13（findings=0 时
 规划者凭空引用 F-001~F-005 → ledger_digest 空态禁止编造）、BUG-14（infra
 失败与战术失败同权消耗重臂预算 → INFRA-FAIL 标记 + INFRA_EXTRA_BUDGET 加成）。
+对应 R6：BUG-17（叙事成功换 done → verify 探针机械复验，done = 自报成功 +
+探针通过；fail-closed：规格无效/工具不可用/异常/expect 落空一律判失败）。
 """
 
 import json
 import tempfile
 import unittest
 
+from camty.adapters.base import RunContext, ToolAdapter, ToolResult
 from camty.agent.engine import (
     INFRA_EXTRA_BUDGET,
     MAX_RESPAWN,
@@ -22,6 +25,7 @@ from camty.agent.engine import (
     _is_infra_error,
 )
 from camty.agent.explore import ExplorationGraph, Todolist
+from camty.storage import StateDB
 from tests.test_artex_port import build_registry, make_eng
 
 
@@ -659,3 +663,209 @@ class TestUnlimitedBudgetDefault(unittest.TestCase):
         self.assertEqual(engine.max_total_steps, UNLIMITED_BUDGET,
                          "0/负数视为'未设限'，不得钳死引擎")
         eng.close()
+
+
+class _ProbeAdapter(ToolAdapter):
+    """verify 探针专用 mock：返回固定 digest，由构造参数控制是否命中 expect。"""
+
+    name = "mock-probe"
+    description = "verify 探针 mock（测试用）"
+
+    def __init__(self, summary="probe ok", data=None):
+        self.probe_summary = summary
+        self.probe_data = data
+        self.calls = []
+
+    def available(self) -> bool:
+        return True
+
+    def tool_schema(self) -> dict:
+        return {"type": "object", "properties": {}}
+
+    def run(self, args: dict, ctx: RunContext) -> ToolResult:
+        self.calls.append(args)
+        return ToolResult(summary=self.probe_summary, data=self.probe_data)
+
+
+class TestVerifyProbe(unittest.TestCase):
+    """BUG-17：done = worker 自报成功 + 引擎按条目 verify 探针机械复验。
+
+    第七轮实验实录：T10"提权成功取得管理访问"、T6"已取得 /home/carlos/secret
+    内容"双双 report-result 上报成功且有真实调用 → 引擎记 done → 平台权威
+    读数 0/3 揭穿（activity 零管理访问/零文件读取证据，最终提交携带幻觉
+    secret "poche"）。工具化上报解决"忘报"（BUG-11），没解决"误报"——证据
+    锚定此前只是提示词约束。修复：规划者给里程碑条目附 verify 探针，引擎在
+    记 done 前跑探针机械复验，探针不过 = blocked（fail-closed）。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    @staticmethod
+    def _verify_item(expect_hit: bool) -> dict:
+        """预置带 verify 探针的 T1 条目（探针命中与否由 expect 控制）。"""
+        return {
+            "item_id": "T1", "title": "提权取得管理访问", "depends_on": [],
+            "status": "pending",
+            "verify": {"tool": "mock-probe", "args": {"url": "/my-account"},
+                       "expect": "PROBE_MAGIC" if expect_hit else "ADMIN_ACCESS"},
+        }
+
+    def test_verify_pass_confirm_done(self):
+        """(a) 上报成功 + 真实调用 + 探针命中 expect → done，note 含 verify通过。"""
+        eng = make_eng(self.tmp)
+        probe = _ProbeAdapter(summary="PROBE_MAGIC 登录态特征命中",
+                              data={"status": 200})
+        Todolist(eng).replace([self._verify_item(expect_hit=True)])
+        router = MockRouter([
+            _plan(),                                        # 规划 1：T1 pending（verify 经 merge 透传）
+            _tool_call(),                                   # D1 真实调用
+            _report_call("c2", "成功", "提权成功取得管理访问"),
+            _summary("T10 提权完成叙事"),
+        ])
+        engine = Engine(eng, router=router,
+                        registry={**build_registry(), "mock-probe": probe},
+                        n_workers=2)
+        self.assertTrue(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "done")
+        self.assertIn("verify通过", items["T1"]["note"] or "",
+                      "探针结论进 note 供规划者看见")
+        self.assertEqual(probe.calls, [{"url": "/my-account"}],
+                         "探针必须按规格 args 真实调用工具")
+        eng.close()
+
+    def test_narrative_success_fails_probe_is_blocked(self):
+        """(b) 第七轮实锤场景：上报成功 + 真实调用但探针未命中 → blocked。
+
+        叙事成功不再换 done——引擎机械复验揭穿自信叙事，blocked 后获得重派
+        （两轮派发的自报成功路径都跑探针）。收尾规划轮的条目省略 note 键——
+        merge 的默认值语义沿用 worker 写入的探针结论（终态 note 可取证）。
+        """
+        plan_keep_note = {"content": json.dumps({
+            "todolist": [{"item_id": "T1", "title": "提权取得管理访问",
+                          "depends_on": [], "status": "blocked"}], "spawn": []}),
+            "tool_calls": []}
+        eng = make_eng(self.tmp)
+        probe = _ProbeAdapter(summary="probe ok: 未观察到管理访问证据", data={})
+        Todolist(eng).replace([self._verify_item(expect_hit=False)])
+        router = MockRouter([
+            _plan(),                                        # 规划 1：派 D1
+            _tool_call(),                                   # D1 真实调用
+            _report_call("c2", "成功", "提权成功取得管理访问"),
+            _summary("T10 提权完成叙事"),
+            _plan("blocked"),                               # 规划 2：无 ready → 重臂 T1
+            _plan(),                                        # 规划 3：重派 D2
+            _tool_call("c4"),                               # D2 真实调用
+            _report_call("c5", "成功", "再次提权成功"),
+            _summary("D2 同样叙事成功"),
+            plan_keep_note,                                 # 规划 4：重派预算耗尽 → 收束
+        ])
+        engine = Engine(eng, router=router,
+                        registry={**build_registry(), "mock-probe": probe},
+                        n_workers=2)
+        self.assertFalse(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "blocked",
+                         "探针未命中期望特征——叙事成功不得换 done（fail-closed）")
+        self.assertIn("verify未过", items["T1"]["note"] or "",
+                      "探针结论放 note 前部，截断后仍可见")
+        self.assertEqual(len(probe.calls), 2, "两次派发的自报成功路径都应跑探针")
+        eng.close()
+
+    def test_no_verify_keeps_old_semantics(self):
+        """(c) 无 verify 字段的条目：上报成功 → done（侦察类语义完全不变）。"""
+        eng = make_eng(self.tmp)
+        router = MockRouter([
+            _plan(),                                        # 规划 1：T1 无 verify
+            _tool_call(),                                   # 真实调用
+            _report_call("c2", "成功", "侦察完成：确认无注册入口"),
+            _summary("侦察完成总结"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "done",
+                         "verify 是可选字段：无探针条目行为与修复前一致")
+        self.assertIsNone(items["T1"]["verify"])
+        eng.close()
+
+    def test_verify_unavailable_tool_fails_closed(self):
+        """(d) verify.tool 指向不存在适配器 → blocked（工具不可用 fail-closed）。"""
+        plan_keep_note = {"content": json.dumps({
+            "todolist": [{"item_id": "T1", "title": "读取 /home/carlos/secret",
+                          "depends_on": [], "status": "blocked"}], "spawn": []}),
+            "tool_calls": []}
+        eng = make_eng(self.tmp)
+        Todolist(eng).replace([{
+            "item_id": "T1", "title": "读取 /home/carlos/secret", "depends_on": [],
+            "status": "pending",
+            "verify": {"tool": "nonexistent-probe", "args": {},
+                       "expect": "SECRET_CONTENT"}}])
+        router = MockRouter([
+            _plan(),                                        # 规划 1：派 D1
+            _tool_call(),                                   # D1 真实调用
+            _report_call("c2", "成功", "已取得文件内容"),
+            _summary("T6 叙事：文件内容已到手"),
+            _plan("blocked"),                               # 规划 2：重臂
+            _plan(),                                        # 规划 3：重派 D2
+            _tool_call("c4"),                               # D2 真实调用
+            _report_call("c5", "成功", "再次读取成功"),
+            _summary("D2 叙事"),
+            plan_keep_note,                                 # 规划 4：预算耗尽收束
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertFalse(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "blocked",
+                         "探针工具不可用必须 fail-closed，不得默认通过")
+        self.assertIn("不可用", items["T1"]["note"] or "")
+        eng.close()
+
+    def test_verify_roundtrip_and_mark_preserves(self):
+        """(e) 存储回环：verify dict 写读相等；mark 改 status 不丢 verify 列。"""
+        eng = make_eng(self.tmp)
+        todo = Todolist(eng)
+        verify = {"tool": "mock-probe", "args": {"url": "/my-account"},
+                  "expect": "登录态特征"}
+        todo.replace([{"item_id": "T1", "title": "提权", "depends_on": [],
+                       "status": "pending", "verify": verify}])
+        items = todo.items()
+        self.assertEqual(items[0]["verify"], verify, "verify dict 写读往返相等")
+        todo.mark("T1", "done", note="完成")
+        items = todo.items()
+        self.assertEqual(items[0]["status"], "done")
+        self.assertEqual(items[0]["verify"], verify,
+                         "mark 只写 status/note/intent_id——verify 列天然保留")
+        # 无 verify 的条目读回 None（可选字段语义）
+        todo.replace([{"item_id": "T2", "title": "侦察", "depends_on": [],
+                       "status": "pending"}])
+        by_id = {i["item_id"]: i for i in todo.items()}
+        self.assertIsNone(by_id["T2"]["verify"])
+        eng.close()
+
+    def test_old_db_migrates_verify_column(self):
+        """老库防御迁移：无 verify 列的既有 state.db 重开 → ALTER 补列可用。"""
+        import sqlite3
+        from pathlib import Path
+
+        db_path = Path(tempfile.mkdtemp()) / "old.db"
+        conn = sqlite3.connect(db_path)
+        conn.executescript(
+            "CREATE TABLE todolist ("
+            "item_id TEXT PRIMARY KEY, title TEXT NOT NULL, depends_on TEXT, "
+            "status TEXT NOT NULL DEFAULT 'pending', intent_id TEXT, note TEXT)")
+        conn.execute(
+            "INSERT INTO todolist VALUES ('T1', 't', '[]', 'pending', NULL, 'n')")
+        conn.commit()
+        conn.close()
+        db = StateDB(db_path)
+        rows = db.load_todolist()
+        self.assertEqual(rows[0]["verify"], None, "老库行迁移后 verify 读为 NULL")
+        db.sync_todolist([{"item_id": "T1", "title": "t", "depends_on": [],
+                           "status": "done",
+                           "verify": {"tool": "x", "args": {}, "expect": "y"}}])
+        self.assertEqual(db.load_todolist()[0]["verify"],
+                         {"tool": "x", "args": {}, "expect": "y"},
+                         "迁移后的 verify 列可写可读")
+        db.close()

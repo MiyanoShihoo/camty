@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS todolist (
     depends_on TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     intent_id TEXT,
-    note TEXT
+    note TEXT,
+    verify TEXT
 );
 CREATE TABLE IF NOT EXISTS phase_progress (
     phase_id TEXT NOT NULL,
@@ -100,13 +101,30 @@ CREATE TABLE IF NOT EXISTS audit_anchor (
 """
 
 
+def _parse_verify(raw: str | None) -> dict | None:
+    """todolist.verify 列反序列化：坏值（非 JSON/非 dict/空）置 None。"""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
-    """幂等迁移：老库补 derived_from / disposal 列（既有行为不破坏）。"""
+    """幂等迁移：老库补 derived_from / disposal / verify 列（既有行为不破坏）。"""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)").fetchall()}
     if "derived_from" not in cols:
         conn.execute("ALTER TABLE findings ADD COLUMN derived_from TEXT")
     if "disposal" not in cols:
         conn.execute("ALTER TABLE findings ADD COLUMN disposal TEXT NOT NULL DEFAULT 'open'")
+    # BUG-17：老库 todolist 补 verify 列（探针规格 JSON 序列化；新库建表已含，
+    # 已存在/其它异常吞掉——迁移失败只影响探针可用性，不得阻断状态加载）
+    try:
+        conn.execute("ALTER TABLE todolist ADD COLUMN verify TEXT")
+    except Exception:  # noqa: BLE001 - 列已存在（OperationalError）或其它库异常
+        pass
     conn.commit()
 
 
@@ -365,12 +383,15 @@ class StateDB:
         with self._lock:
             self.conn.execute("DELETE FROM todolist")
             self.conn.executemany(
-                "INSERT OR REPLACE INTO todolist (item_id, title, depends_on, status, intent_id, note) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO todolist (item_id, title, depends_on, status, intent_id, note, verify) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [
                     (i["item_id"], i["title"],
                      json.dumps(i.get("depends_on") or [], ensure_ascii=False),
-                     i.get("status", "pending"), i.get("intent_id"), i.get("note", ""))
+                     i.get("status", "pending"), i.get("intent_id"), i.get("note", ""),
+                     # BUG-17：verify 探针规格序列化——dict 存 JSON，None/空存 NULL
+                     json.dumps(i["verify"], ensure_ascii=False)
+                     if isinstance(i.get("verify"), dict) and i["verify"] else None)
                     for i in items
                 ],
             )
@@ -379,11 +400,14 @@ class StateDB:
     def load_todolist(self) -> list[dict]:
         with self._lock:
             rows = self.conn.execute(
-                "SELECT item_id, title, depends_on, status, intent_id, note FROM todolist ORDER BY item_id"
+                "SELECT item_id, title, depends_on, status, intent_id, note, verify FROM todolist ORDER BY item_id"
             ).fetchall()
         return [
             {"item_id": r[0], "title": r[1], "depends_on": json.loads(r[2] or "[]"),
-             "status": r[3], "intent_id": r[4], "note": r[5]}
+             "status": r[3], "intent_id": r[4], "note": r[5],
+             # BUG-17：探针规格反序列化——坏值（非 JSON/非 dict）置 None（fail-closed：
+             # 引擎对 None verify 不跑探针，损坏行不会误判通过）
+             "verify": _parse_verify(r[6])}
             for r in rows
         ]
 

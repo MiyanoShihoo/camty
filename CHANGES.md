@@ -402,3 +402,43 @@ closed 连发；用户确认上游在 429 限流。
   裸实例绕过 __init__，首轮全量暴露 3 例 AttributeError，已修。
 - 回归：tests/test_platform.py TestLLMThrottle 4 项（节流间隔/429 退避成功/
   成功回基线/非 429 快速失败）；全量 **386 passed**，README/AGENTS 计数同步。
+
+## R6：BUG-17 机械验证器——done = 自报成功 + verify 探针复验（第七轮 0/3 实锤根治）
+
+依据：第七轮实验实录（scripts/pe2_buglog.md BUG-17）——T10"提权成功取得管理
+访问"、T6"已取得 /home/carlos/secret 内容"双双经 report-result 工具上报成功
+且有真实调用 → 引擎记 done → 平台权威读数 0/3 揭穿：activity 取证零管理
+访问证据、零文件读取证据，最终提交携带幻觉 secret（"poche"）。工具化上报
+解决了"忘报"（BUG-11），没解决"误报"——证据锚定至今只是 WORKER_SYSTEM
+规则 5 的提示词约束，自信叙事可绕过。修法：规划者给里程碑条目附 verify
+探针（工具+参数+期望特征），引擎在记 done 前跑探针机械复验，探针不过 =
+blocked（fail-closed）。
+
+- **todolist verify 列**（camty/storage.py）：建表 SQL 加 `verify TEXT`；
+  老库防御迁移（StateDB 初始化 ALTER TABLE，已存在/其它异常吞掉）；sync
+  序列化（dict 存 JSON，None/空存 NULL）、load 反序列化（坏值置 None）；
+  mark_todolist_item 不动（UPDATE 只写 status/note/intent_id，verify 列
+  天然保留）。
+- **规划者协议**（camty/agent/engine.py）：PLANNER_SYSTEM 规则 8——里程碑
+  条目（拿到会话/登录成功/管理访问/读到文件内容/提交答案）必须附 verify
+  探针字段，非里程碑条目不附；输出格式示例同步 verify 字段示意；_llm_plan
+  的 merge 透传 verify（规划者输出优先，缺失沿用旧值——探针在重派轮间
+  持续生效）。
+- **引擎机械复验**：新方法 _run_verify——规格非 dict/缺 tool → 失败；工具
+  不可用/未实现 → 失败；缺 expect → 失败；门控链复用 _execute_tool_call
+  语义（finding 门/规则门/审批，拒绝 → 失败）但不走其实现（无递归/无台账
+  副作用，不调 _merge_result）；adapter.run 异常 → 失败；expect 落空 →
+  失败——一律 fail-closed。审计留痕 audit.record("verify:<item_id>")、
+  trace 留痕（activity tool=verify）。_worker 集成：仅 ok=True 路径跑探针
+  （失败路径不动），探针结论放 result_digest 前部保证 [:200] 截断后
+  "verify通过/未过" 字样可见，graph.set_status/mark 用合成后的 ok。
+- 回归：tests/test_engine_fixes.py TestVerifyProbe 6 项——(a) 探针命中 →
+  done 且 note 含"verify通过"；(b) 第七轮实锤场景：叙事成功 + 真实调用但
+  探针未命中 → blocked 且 note 含"verify未过"（两轮派发都跑探针）；
+  (c) 无 verify 条目行为与修复前完全一致（done）；(d) verify.tool 指向
+  不存在适配器 → blocked；(e) 存储回环：verify dict 写读相等、mark 改
+  status 不丢 verify 列、无 verify 条目读回 None；(f) 老库无 verify 列
+  重开自动 ALTER 补列可写可读。
+- 全量：**392 passed**（基线 386 + 新增 6，只增不减；TestReportResultTool/
+  TestBlockedRearm/TestUnlimitedBudgetDefault/TestPeriodicSave 语义未动）；
+  README.md / README.en.md 计数同步（badge+正文 386→392，套件 28 不变）。
