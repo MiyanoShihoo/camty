@@ -42,8 +42,12 @@ def ledger_digest(eng: Engagement, limit_full: int = 20, limit_head: int = 12) -
 
     与 `summary()[:N]` 的区别：任何 finding 都至少计入聚合计数，
     高危/verified 永远保留明细——不再无感丢失后面的发现。
+    空台账显式禁止编造 F-xxx 引用（BUG-13：规划者在 findings=0 时凭空
+    引用 F-001~F-005 作为重排依据——T3 计划锚定幻影证据）。
     """
     findings = eng.ledger.findings
+    if not findings:
+        return "（暂无发现——不得引用或编造任何 F-xxx ID）"
     if len(findings) <= limit_full:
         return eng.ledger.summary()
     verified = [f for f in findings if f.verified]

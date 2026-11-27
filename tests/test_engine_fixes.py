@@ -1,18 +1,25 @@
-"""引擎修复批次回归（R4/R5）：证据锚定完成判定 / blocked 释放 / 空计划守卫 / 重试 /
-结果上报工具化 / blocked 重臂生命周期。
+"""引擎修复批次回归（R4/R5/R5b）：证据锚定完成判定 / blocked 释放 / 空计划守卫 /
+重试 / 结果上报工具化 / blocked 重臂生命周期 / 台账引用与 infra 预算。
 
 对应 buglog：BUG-01（mission 不进上下文）、BUG-02（blocked intent 楔死）、
 BUG-03（worker 零重试）、BUG-06（空计划覆写）、BUG-08（done 恒真桩）、
 BUG-09（标记验证 fail-closed）、BUG-10（规划者翻案守卫）、BUG-11（结果标记
 协议不遵从 → report-result 工具化，工具上报为权威判定）、BUG-12（blocked
-依赖饿死 → 重臂回收 + 预算耗尽标注 + 乒乓守卫）。
+依赖饿死 → 重臂回收 + 预算耗尽标注 + 乒乓守卫）、BUG-13（findings=0 时
+规划者凭空引用 F-001~F-005 → ledger_digest 空态禁止编造）、BUG-14（infra
+失败与战术失败同权消耗重臂预算 → INFRA-FAIL 标记 + INFRA_EXTRA_BUDGET 加成）。
 """
 
 import json
 import tempfile
 import unittest
 
-from camty.agent.engine import Engine
+from camty.agent.engine import (
+    INFRA_EXTRA_BUDGET,
+    MAX_RESPAWN,
+    Engine,
+    _is_infra_error,
+)
 from camty.agent.explore import ExplorationGraph, Todolist
 from tests.test_artex_port import build_registry, make_eng
 
@@ -48,6 +55,46 @@ def _report_call(cid="r1", verdict="成功", evidence=""):
 
 def _summary(text):
     return {"content": text, "tool_calls": []}
+
+
+_INFRA_NOTE = "INFRA-FAIL: Remote end closed connection without response"
+
+
+def _infra_plan(items_status, note=""):
+    """规划轮响应（note 可指定）：BUG-14 测试里规划者回显 INFRA-FAIL note。
+
+    worker 死于供应商错误后 item note 带 INFRA-FAIL 标记，规划轮 merge 会以
+    规划者输出的 note 覆写——脚本回显标记（真实规划者在 todolist summary 的
+    note 片段里看得见它），下一轮重臂/死循环检测的预算加成才持续生效。
+    """
+    return {"content": json.dumps({
+        "todolist": [{"item_id": "T1", "title": "侦察", "depends_on": [],
+                      "status": items_status, "note": note}], "spawn": ["T1"]}),
+        "tool_calls": []}
+
+
+class _InfraRouter:
+    """规划轮按脚本回放；worker 轮按脚本回放（None = 抛供应商连接重置）。
+
+    规划调用（tools=None，worker 调用带工具列表）时快照 T1 note——"worker 死于
+    infra 后 blocked note 含 INFRA-FAIL"的取证窗口在下一次规划 merge 覆写之前。
+    """
+
+    def __init__(self, eng, plan_script, worker_script):
+        self.eng = eng
+        self.plan_script = list(plan_script)
+        self.worker_script = list(worker_script)
+        self.planner_notes = []
+
+    def chat(self, role, messages, tools=None, timeout=None):
+        if tools is None:
+            items = {i["item_id"]: i for i in Todolist(self.eng).items()}
+            self.planner_notes.append((items.get("T1") or {}).get("note") or "")
+            return self.plan_script.pop(0)
+        action = self.worker_script.pop(0)
+        if action is None:
+            raise ConnectionError("Remote end closed connection without response")
+        return action
 
 
 def _items(eng):
@@ -419,6 +466,92 @@ class TestBlockedReleasesIntentStorage(unittest.TestCase):
             self.assertIsNone(row[1], "blocked 时 intent_id 应被释放")
         finally:
             eng.close()
+
+
+class TestInfraFailBudget(unittest.TestCase):
+    """BUG-14：infra 失败与战术失败同权消耗重臂预算 → INFRA-FAIL 加成。
+
+    第五轮实验实录：crouter 连接重置/SSL EOF 杀死 worker，与诚实上报战术失败
+    消耗完全相同的 MAX_RESPAWN 预算——T1-T4/T7/T9 六个项全部"预算耗尽"，
+    大半死于网络错误而非战术失败。修复：worker 异常路径按 _is_infra_error 判定
+    infra，note 加 INFRA-FAIL 前缀；重臂与死循环检测按 note 把该类项的预算
+    提升为 MAX_RESPAWN + INFRA_EXTRA_BUDGET。战术失败语义不变（MAX_RESPAWN 封顶）。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_is_infra_error_classification(self):
+        """分类：供应商/网络类（类型或消息特征）True；业务异常 False。"""
+        self.assertTrue(_is_infra_error(ConnectionError("Remote end closed")),
+                        "ConnectionError 属 infra")
+        self.assertTrue(_is_infra_error(TimeoutError("LLM 请求超时（>120s）")),
+                        "超时类异常属 infra")
+        self.assertTrue(_is_infra_error(RuntimeError("网络错误: upstream reset")),
+                        "router 层包装的网络错误消息属 infra（关键字路径）")
+        self.assertFalse(_is_infra_error(ValueError("步骤 payload 不可解析")),
+                          "业务解析异常是战术失败，不得吃 infra 加成")
+        self.assertFalse(_is_infra_error(IndexError("pop from empty list")),
+                          "脚本耗尽的 IndexError 是战术分类——既有重臂计数断言不受影响")
+
+    def test_infra_failure_gets_extra_budget(self):
+        """两次 infra 死亡吃加成预算重派，第 3 次派发成功 → done（战术预算下不可能）。"""
+        eng = make_eng(self.tmp)
+        router = _InfraRouter(eng, plan_script=[
+            _infra_plan("pending"),                   # 规划 1：派 D1
+            _infra_plan("blocked", _INFRA_NOTE),      # 规划 2：无 ready → 重臂（预算 4）
+            _infra_plan("pending", _INFRA_NOTE),      # 规划 3：重派 D2
+            _infra_plan("blocked", _INFRA_NOTE),      # 规划 4：重臂（dispatches=2 < 4）
+            _infra_plan("pending", _INFRA_NOTE),      # 规划 5：重派 D3
+            _infra_plan("done"),                      # 收尾：全 done（备用，可能不消耗）
+        ], worker_script=[
+            None, None,                                # D1：_chat_with_retry 二试都死于连接重置
+            None, None,                                # D2：同样死于 infra
+            _tool_call("c5"),                          # D3：真实适配器调用
+            _report_call("c6", "成功", "供应商恢复后侦察完成"),
+            _summary("第三次完成：供应商恢复，侦察拿到子域"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "done",
+                         "infra 加成预算允许第 3 次派发并成功——战术预算在第 2 次就耗尽")
+        intents = _intents(eng)
+        self.assertEqual(len(intents), 3, "恰好三次派发：infra 死亡 ×2 + 成功 ×1")
+        self.assertEqual(intents[0]["status"], "blocked")
+        self.assertEqual(intents[1]["status"], "blocked")
+        self.assertEqual(intents[2]["status"], "done")
+        # 中途 blocked note 取证：D1 infra 死亡后的第一次规划快照（merge 覆写前）
+        self.assertIn("INFRA-FAIL", router.planner_notes[1],
+                      "worker 死于供应商错误时 blocked note 必须带 INFRA-FAIL 标记")
+        self.assertIn("INFRA-FAIL", router.planner_notes[3],
+                      "D2 同样死于 infra——标记跨重臂轮持续生效")
+        eng.close()
+
+    def test_infra_budget_bounded(self):
+        """恒 infra 死亡：恰好 MAX_RESPAWN+INFRA_EXTRA_BUDGET 次派发后永久 blocked。"""
+        eng = make_eng(self.tmp)
+        router = _InfraRouter(eng, plan_script=[
+            _infra_plan("pending"),                   # 规划 1：派 D1
+            _infra_plan("blocked", _INFRA_NOTE),      # 规划 2：重臂
+            _infra_plan("pending", _INFRA_NOTE),      # 规划 3：重派 D2
+            _infra_plan("blocked", _INFRA_NOTE),      # 规划 4：重臂（dispatches=2 < 4）
+            _infra_plan("pending", _INFRA_NOTE),      # 规划 5：重派 D3
+            _infra_plan("blocked", _INFRA_NOTE),      # 规划 6：重臂（dispatches=3 < 4）
+            _infra_plan("pending", _INFRA_NOTE),      # 规划 7：重派 D4（count=3 ≤ 4 放行）
+            _infra_plan("blocked", _INFRA_NOTE),      # 规划 8：dispatches=4 → 预算耗尽收束
+        ], worker_script=[None] * 8)                  # 4 次派发 × _chat_with_retry 二试
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertFalse(engine.run())                 # 有限步收束，不得无限循环
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "blocked")
+        self.assertIn("重派预算耗尽", items["T1"]["note"] or "",
+                      "加成预算耗尽后必须标注，供规划者重排依赖条目")
+        intents = _intents(eng)
+        self.assertEqual(len(intents), MAX_RESPAWN + INFRA_EXTRA_BUDGET,
+                         "infra 链路有界：恰好 MAX_RESPAWN+INFRA_EXTRA_BUDGET=4 次派发")
+        self.assertFalse(router.worker_script, "worker 脚本恰好耗尽——无第 5 次派发")
+        eng.close()
 
 
 if __name__ == "__main__":

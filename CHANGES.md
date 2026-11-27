@@ -318,3 +318,42 @@
   新增 tests/test_planner_skill.py（注入/缺失降级/无配置三态）；
   test_modules.py 新增编排别名端到端 + 真实库内置契约（打包环境 skip 先例沿用）；
   全量 **364 passed**，套件 27→28，README 计数同步。
+
+## R5b：BUG-13/14 修复（第五轮 2h 检测实锤：台账幻影引用 + infra 同权饿死）
+
+依据：第五轮 buglog——R5 引擎机械健康（零楔死）但平台仍 0/3，取证定位两个新缺陷：
+
+- **BUG-13 [P0] 规划者幻觉台账发现 ID**：findings 表 = 0、ledger_digest 显示
+  "（暂无发现）"时，规划者 note 凭空引用 F-001~F-005 作为重排依据——T3 计划
+  锚定幻影证据。修法：①PLANNER_SYSTEM 规则 6 之后追加规则 7——台账引用（F-xxx）
+  必须是 ledger_digest 中真实存在的 ID，台账为空时禁止编造任何 F-xxx 引用，
+  重排/替代依据要写实际证据摘要（端点、参数、观察），不得虚构 finding ID；
+  ②`ledger_digest` 空台账分支返回"（暂无发现——不得引用或编造任何 F-xxx ID）"
+  （只改空态分支，`Ledger.summary()` 不动——面板/报告仍有消费方）。
+- **BUG-14 [P0] infra 失败与战术失败同权消耗重臂预算**：crouter 连接重置/SSL EOF
+  杀死 worker（`_worker` 异常路径），与 worker 诚实上报失败消耗完全相同的
+  MAX_RESPAWN 预算——供应商抖动饿死健康链（T1-T4/T7/T9 六个项全部"预算耗尽"，
+  大半死于网络错误而非战术失败）。修法：①新增模块级 `_is_infra_error` 启发式
+  分类：类型 `TimeoutError/ConnectionError/OSError` 或消息关键字（timed out/
+  timeout/超时/connection/remote end/ssl/eof/网络错误/protocol/unreachable/reset，
+  router 层把供应商抖动包装成这些消息形态）；②`_worker` 异常路径判定 infra 时
+  note 加 "INFRA-FAIL: " 前缀（graph.trace 保持原始异常）；③新增常量
+  `INFRA_EXTRA_BUDGET = 2`，重臂耗尽分支与 spawn 死循环检测按 item.note 含
+  INFRA-FAIL 把有效预算从 MAX_RESPAWN 提升为 MAX_RESPAWN + INFRA_EXTRA_BUDGET
+  （=4；前缀经重臂 note"重派重试（第 N 次尝试）: 旧note前150字符"格式保留而
+  跨轮延续）；④战术失败语义完全不变——MAX_RESPAWN=2 封顶（TestBlockedRearm
+  既有断言为回归底线）；MockRouter 脚本耗尽的 IndexError("pop from empty list")
+  不含关键字 → 战术分类，既有重臂计数断言不受影响；infra 链路有界：连续 infra
+  失败最多 4 次派发后永久 blocked。
+- 回归：tests/test_blackboard.py +2（`test_ledger_digest_empty_forbids_fabricated_ids`
+  ——空台账 digest 含禁止编造文案且有 findings 时不受影响；
+  `test_planner_system_forbids_fabricated_finding_ids`——规则 7 关键句）；
+  tests/test_engine_fixes.py +3（TestInfraFailBudget：
+  `test_is_infra_error_classification`——infra/战术分类边界；
+  `test_infra_failure_gets_extra_budget`——两次 infra 死亡吃加成预算第 3 次派发
+  成功 → done、意图节点数 3、中途 blocked note 含 INFRA-FAIL；
+  `test_infra_budget_bounded`——恒 infra 恰好 MAX_RESPAWN+INFRA_EXTRA_BUDGET=4 次
+  派发后永久 blocked，不得无限循环）。行为级复核：`INFRA_EXTRA_BUDGET` 运行时压回
+  0 模拟修复前语义，同一场景 2 次派发即"重派预算耗尽"——新断言确实咬住预算差异。
+- 计数：全量 364 → **369 passed**；套件 28 不变（未加新文件，test_hygiene 守卫
+  绿）；README badge/正文计数 364→369 同步。

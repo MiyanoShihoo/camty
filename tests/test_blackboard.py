@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from camty.agent.blackboard import Blackboard, ledger_digest
-from camty.agent.engine import Engine
+from camty.agent.engine import Engine, PLANNER_SYSTEM
 from camty.agent.state import Engagement
 from tests.test_artex_port import build_registry, make_eng
 from tests.test_goals import RecordingRouter
@@ -77,6 +77,24 @@ class TestLedgerDigest(unittest.TestCase):
         self.assertNotIn("s1.example.com", digest)  # info 未验证，压缩掉明细
         # 无静默丢失：任何 finding 都至少计入聚合计数
         self.assertIn("verified 13/25", digest)
+
+    def test_ledger_digest_empty_forbids_fabricated_ids(self):
+        """BUG-13：空台账 digest 显式禁止编造 F-xxx 引用；有 findings 时不受影响。"""
+        digest = ledger_digest(self.eng)
+        self.assertIn("暂无发现", digest)
+        self.assertIn("不得引用或编造", digest,
+                      "空台账必须显式禁止编造 F-xxx——第五轮实录：findings=0 时"
+                      "规划者凭空引用 F-001~F-005 作为重排依据")
+        self.eng.ledger.add(kind="vuln", target="a.com", detail="注入点", verified=True)
+        digest = ledger_digest(self.eng)
+        self.assertIn("F-001", digest)
+        self.assertNotIn("不得引用或编造", digest,
+                         "有 findings 时走 summary 全量，正常视图不受空态文案影响")
+
+    def test_planner_system_forbids_fabricated_finding_ids(self):
+        """BUG-13：PLANNER_SYSTEM 规则 7 明令禁止虚构 finding ID。"""
+        self.assertIn("不得虚构", PLANNER_SYSTEM)
+        self.assertIn("禁止编造", PLANNER_SYSTEM)
 
     def test_digest_replaces_truncation(self):
         """验证旧 `[:1500]` 截断丢 finding 的问题已修：digest 比硬截断保留更多关键信息。"""

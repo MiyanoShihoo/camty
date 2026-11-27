@@ -38,6 +38,7 @@ PLAN_TIMEOUT = 150.0    # 规划调用超时：reasoning 模型长 prompt 实测
 WORKER_TIMEOUT = 120.0  # worker 单次 LLM 调用超时
 MAX_PLAN_FAILURES = 3   # 规划连续失败次数 → 降级 pack 确定性模式
 MAX_RESPAWN = 2         # 同一 item 派意图上限（最多派发 MAX_RESPAWN 次）→ 死循环检测
+INFRA_EXTRA_BUDGET = 2  # INFRA-FAIL 项的重臂预算加成（供应商抖动不与战术失败同权）
 
 PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前态势维护攻击链 todolist。
 
@@ -51,6 +52,9 @@ PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前�
    （title/note 给出不同思路），不要原样重试。note 标"重派预算耗尽"的项已永久
    blocked，依赖它的条目永远不会执行——必须为其重排路线（改 depends_on/换打法/
    新建替代项）。
+7. 台账引用（F-xxx）必须是 ledger_digest 中真实存在的 ID——台账为空时禁止编造
+   任何 F-xxx 引用；重排/替代依据要写实际证据摘要（端点、参数、观察），不得虚构
+   finding ID。
 
 输出格式：
 {"todolist": [{"item_id": "T1", "title": "枚举子域", "depends_on": [], "status": "pending", "note": ""}],
@@ -92,6 +96,23 @@ def _parse_json_content(content: str) -> dict | None:
         return json.loads(text[start:end + 1])
     except json.JSONDecodeError:
         return None
+
+
+def _is_infra_error(exc: BaseException) -> bool:
+    """供应商/网络类异常判定（启发式分类）。
+
+    LLM 供应商错误以消息特征为主——router 层把供应商抖动包装成
+    "网络错误: ..."、"LLM 请求超时（>120s）"、"Remote end closed connection"
+    等消息文本，异常类型并不统一，故按类型 + 消息关键字双路判定；
+    业务异常（ValueError/IndexError/KeyError 等）不在其列 → 战术失败，
+    不享受 INFRA_EXTRA_BUDGET 预算加成（BUG-14：供应商抖动不与战术失败同权）。
+    """
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    message = str(exc).lower()
+    return any(keyword in message for keyword in (
+        "timed out", "timeout", "超时", "connection", "remote end", "ssl",
+        "eof", "网络错误", "protocol", "unreachable", "reset"))
 
 
 class Engine:
@@ -199,11 +220,14 @@ class Engine:
             item_id = item["item_id"]
             if item.get("intent_id"):
                 continue
-            # 死循环检测：派发超 MAX_RESPAWN 次（规划者把 blocked/pending 状态来回翻）
-            # → 强制封死。count 记的是已派发次数，恰好第 MAX_RESPAWN 次派发放行
-            # （BUG-12：重臂后的合法重派不得被此分支误拦）
+            # 死循环检测：派发超预算次（规划者把 blocked/pending 状态来回翻）
+            # → 强制封死。count 记的是已派发次数，恰好第 limit 次派发放行
+            # （BUG-12：重臂后的合法重派不得被此分支误拦；BUG-14：INFRA-FAIL 项
+            # 预算 MAX_RESPAWN + INFRA_EXTRA_BUDGET——供应商抖动不与战术失败同权）
             count = self._spawn_counts.get(item_id, 0)
-            if count > MAX_RESPAWN:
+            limit = MAX_RESPAWN + (INFRA_EXTRA_BUDGET
+                                   if "INFRA-FAIL" in (item.get("note") or "") else 0)
+            if count > limit:
                 self.todolist.mark(item_id, "blocked", note=f"重复派意图 {count} 次超限，判死循环")
                 print(f"[plan] 死循环检测：{item_id} 重派 {count} 次，标 blocked")
                 continue
@@ -342,8 +366,10 @@ class Engine:
         """BUG-12：blocked 生命周期——引擎无事可派时回收仍有重派预算的 blocked 项。
 
         重臂不变量 rearms < dispatches：每次重臂必须先兑现成一次真实派发才能再次重臂
-        （防规划者把 pending/block 来回翻的乒乓空转）。dispatches >= MAX_RESPAWN 的项
-        永久 blocked，note 标注"重派预算耗尽"供规划者重排依赖它的条目。
+        （防规划者把 pending/block 来回翻的乒乓空转）。dispatches >= 预算的项永久
+        blocked，note 标注"重派预算耗尽"供规划者重排依赖它的条目；预算 = MAX_RESPAWN，
+        note 含 INFRA-FAIL 的项（worker 死于供应商/网络错误，前缀经重臂格式保留而
+        跨轮延续）再加 INFRA_EXTRA_BUDGET——供应商抖动不与战术失败同权（BUG-14）。
         """
         rearmed = 0
         for item in self.todolist.items():
@@ -352,7 +378,9 @@ class Engine:
             item_id = item["item_id"]
             dispatches = self._spawn_counts.get(item_id, 0)
             rearms = self._rearm_counts.get(item_id, 0)
-            if dispatches >= MAX_RESPAWN:
+            limit = MAX_RESPAWN + (INFRA_EXTRA_BUDGET
+                                   if "INFRA-FAIL" in (item.get("note") or "") else 0)
+            if dispatches >= limit:
                 note = item.get("note") or ""
                 if "重派预算耗尽" not in note:
                     self.todolist.mark(item_id, "blocked",
@@ -414,7 +442,12 @@ class Engine:
             self.graph.set_status(node_id, "blocked")
             self.graph.trace(node_id, 0, "engine", {"intent": intent["title"]},
                              f"worker 异常: {exc}")
-            self._mark_item(intent, "blocked", str(exc)[:200])
+            note = str(exc)[:200]
+            if _is_infra_error(exc):
+                # BUG-14：INFRA-FAIL 前缀是重臂预算加成的判定标记（note 经重臂
+                # 格式保留前 150 字符而跨轮延续，下一轮预算判定继续生效）
+                note = "INFRA-FAIL: " + note
+            self._mark_item(intent, "blocked", note)
             return False
         self.graph.set_status(node_id, "done" if ok else "blocked")
         # yields 边：意图产出的 fact 摘要
