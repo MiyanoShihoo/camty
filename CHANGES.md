@@ -357,3 +357,13 @@
   0 模拟修复前语义，同一场景 2 次派发即"重派预算耗尽"——新断言确实咬住预算差异。
 - 计数：全量 364 → **369 passed**；套件 28 不变（未加新文件，test_hygiene 守卫
   绿）；README badge/正文计数 364→369 同步。
+
+## R5c：代理默认跟随（用户指令：有代理走代理，没代理直连）
+
+- **http_fp._effective_proxies()**：环境变量优先、Windows 回退注册表系统代理
+  （getproxies 语义）——指纹层（curl_cffi）原先无视系统代理恒直连，现在与
+  urllib 回退路径、浏览器（playwright/Chromium）的代理语义对齐。
+- **系统 bypass 名单尊重**：proxy_bypass() 命中（localhost/127.* 等）→ 直连，
+  本地测试服务器与回环靶机不被代理打断（实验实录：本机系统代理 127.0.0.1:7897）。
+- 回归：test_modules.py TestHttpFpProxyFollow 5 项（方案过滤/空态直连/带代理
+  发起/bypass 直连/无代理直连）；全量 **376 passed**，README 计数同步。

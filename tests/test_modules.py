@@ -165,6 +165,67 @@ class TestWebParsers(unittest.TestCase):
         self.assertEqual(m.group("severity"), "high")
 
 
+# ---------------------------------------------------------------------------
+# 代理默认跟随：有代理跟代理走，没代理直连（用户指令 2026-11-27）
+# ---------------------------------------------------------------------------
+
+class TestHttpFpProxyFollow(unittest.TestCase):
+    def setUp(self):
+        import importlib
+
+        self.http_fp = importlib.import_module("camty.modules.http_fp")
+
+    def test_effective_proxies_filters_schemes(self):
+        with mock.patch("urllib.request.getproxies",
+                        return_value={"http": "http://127.0.0.1:7897",
+                                      "https": "http://127.0.0.1:7897",
+                                      "ftp": "ftp://127.0.0.1:7897"}):
+            got = self.http_fp._effective_proxies()
+        self.assertEqual(got, {"http": "http://127.0.0.1:7897",
+                              "https": "http://127.0.0.1:7897"},
+                         "只保留 http/https 两键")
+
+    def test_effective_proxies_empty_when_none(self):
+        with mock.patch("urllib.request.getproxies", return_value={}):
+            self.assertEqual(self.http_fp._effective_proxies(), {},
+                             "没代理返回空 dict → 调用方直连（默认）")
+
+    def test_fetch_follows_system_proxy(self):
+        from unittest.mock import MagicMock
+
+        with mock.patch.object(self.http_fp, "available", return_value=True),                 mock.patch.object(self.http_fp, "_effective_proxies",
+                                  return_value={"https": "http://127.0.0.1:7897"}),                 mock.patch("curl_cffi.requests.request") as fake_req:
+            fake_req.return_value = MagicMock(text="ok", status_code=200)
+            out = self.http_fp.fetch("https://example.com/", method="GET")
+        self.assertEqual(out, ("ok", 200))
+        kwargs = fake_req.call_args.kwargs
+        self.assertEqual(kwargs["proxies"], {"https": "http://127.0.0.1:7897"},
+                         "有代理时 fetch 必须经代理发起")
+
+    def test_fetch_bypasses_localhost(self):
+        """系统 bypass 名单命中（localhost/127.*）时必须直连——本地测试服务器
+        与回环靶机不能被代理打断。"""
+        from unittest.mock import MagicMock
+
+        with mock.patch.object(self.http_fp, "available", return_value=True),                 mock.patch.object(self.http_fp, "_effective_proxies",
+                                  return_value={"https": "http://127.0.0.1:7897"}),                 mock.patch("urllib.request.proxy_bypass", return_value=True),                 mock.patch("curl_cffi.requests.request") as fake_req:
+            fake_req.return_value = MagicMock(text="ok", status_code=200)
+            self.http_fp.fetch("http://127.0.0.1:8443/probe", method="GET")
+        self.assertIsNone(fake_req.call_args.kwargs["proxies"],
+                          "bypass 命中 → 直连，不过代理")
+
+    def test_fetch_direct_when_no_proxy(self):
+        from unittest.mock import MagicMock
+
+        with mock.patch.object(self.http_fp, "available", return_value=True),                 mock.patch.object(self.http_fp, "_effective_proxies",
+                                  return_value={}),                 mock.patch("curl_cffi.requests.request") as fake_req:
+            fake_req.return_value = MagicMock(text="ok", status_code=200)
+            out = self.http_fp.fetch("https://example.com/", method="GET")
+        self.assertEqual(out, ("ok", 200))
+        self.assertIsNone(fake_req.call_args.kwargs["proxies"],
+                          "没代理时 proxies=None → 直连默认行为")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -619,6 +680,67 @@ class TestDirScanDedup(unittest.TestCase):
                     "https://example.com/api/users?a=2&z=1"):
             self.assertIn(url, raw, "证据文件保留原始扫描输出")
         self.assertEqual(raw.count('"url"'), 6, "原始 6 条全量落档（证据不丢信息）")
+
+
+# ---------------------------------------------------------------------------
+# 代理默认跟随：有代理跟代理走，没代理直连（用户指令 2026-11-27）
+# ---------------------------------------------------------------------------
+
+class TestHttpFpProxyFollow(unittest.TestCase):
+    def setUp(self):
+        import importlib
+
+        self.http_fp = importlib.import_module("camty.modules.http_fp")
+
+    def test_effective_proxies_filters_schemes(self):
+        with mock.patch("urllib.request.getproxies",
+                        return_value={"http": "http://127.0.0.1:7897",
+                                      "https": "http://127.0.0.1:7897",
+                                      "ftp": "ftp://127.0.0.1:7897"}):
+            got = self.http_fp._effective_proxies()
+        self.assertEqual(got, {"http": "http://127.0.0.1:7897",
+                              "https": "http://127.0.0.1:7897"},
+                         "只保留 http/https 两键")
+
+    def test_effective_proxies_empty_when_none(self):
+        with mock.patch("urllib.request.getproxies", return_value={}):
+            self.assertEqual(self.http_fp._effective_proxies(), {},
+                             "没代理返回空 dict → 调用方直连（默认）")
+
+    def test_fetch_follows_system_proxy(self):
+        from unittest.mock import MagicMock
+
+        with mock.patch.object(self.http_fp, "available", return_value=True),                 mock.patch.object(self.http_fp, "_effective_proxies",
+                                  return_value={"https": "http://127.0.0.1:7897"}),                 mock.patch("curl_cffi.requests.request") as fake_req:
+            fake_req.return_value = MagicMock(text="ok", status_code=200)
+            out = self.http_fp.fetch("https://example.com/", method="GET")
+        self.assertEqual(out, ("ok", 200))
+        kwargs = fake_req.call_args.kwargs
+        self.assertEqual(kwargs["proxies"], {"https": "http://127.0.0.1:7897"},
+                         "有代理时 fetch 必须经代理发起")
+
+    def test_fetch_bypasses_localhost(self):
+        """系统 bypass 名单命中（localhost/127.*）时必须直连——本地测试服务器
+        与回环靶机不能被代理打断。"""
+        from unittest.mock import MagicMock
+
+        with mock.patch.object(self.http_fp, "available", return_value=True),                 mock.patch.object(self.http_fp, "_effective_proxies",
+                                  return_value={"https": "http://127.0.0.1:7897"}),                 mock.patch("urllib.request.proxy_bypass", return_value=True),                 mock.patch("curl_cffi.requests.request") as fake_req:
+            fake_req.return_value = MagicMock(text="ok", status_code=200)
+            self.http_fp.fetch("http://127.0.0.1:8443/probe", method="GET")
+        self.assertIsNone(fake_req.call_args.kwargs["proxies"],
+                          "bypass 命中 → 直连，不过代理")
+
+    def test_fetch_direct_when_no_proxy(self):
+        from unittest.mock import MagicMock
+
+        with mock.patch.object(self.http_fp, "available", return_value=True),                 mock.patch.object(self.http_fp, "_effective_proxies",
+                                  return_value={}),                 mock.patch("curl_cffi.requests.request") as fake_req:
+            fake_req.return_value = MagicMock(text="ok", status_code=200)
+            out = self.http_fp.fetch("https://example.com/", method="GET")
+        self.assertEqual(out, ("ok", 200))
+        self.assertIsNone(fake_req.call_args.kwargs["proxies"],
+                          "没代理时 proxies=None → 直连默认行为")
 
 
 if __name__ == "__main__":
