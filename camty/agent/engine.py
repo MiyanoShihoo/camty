@@ -62,6 +62,10 @@ PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前�
    ——引擎在记 done 前机械复验，探针不过不算完成。探针示例：偷到会话→
    browser-visit 用该会话访问 /my-account expect 登录态特征；读文件→expect 响应
    含内容片段；提交→expect correct:true。非里程碑条目不附 verify。
+   探针必须可执行：tool 只能写适配器清单里真实存在的名字（如 browser-visit /
+   browser-action / httpx——禁止虚构，"http-request" 这类名字不存在）；
+   args 必须是可直接执行的具体值（禁止 "{占位符}" 模板——宁可先侦察出真实
+   端点再回填探针，探针不可执行会被判 blocked）。
 
 输出格式：
 {"todolist": [{"item_id": "T1", "title": "枚举子域", "depends_on": [], "status": "pending", "note": "",
