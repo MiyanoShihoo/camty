@@ -112,7 +112,11 @@ def _is_infra_error(exc: BaseException) -> bool:
     message = str(exc).lower()
     return any(keyword in message for keyword in (
         "timed out", "timeout", "超时", "connection", "remote end", "ssl",
-        "eof", "网络错误", "protocol", "unreachable", "reset"))
+        "eof", "网络错误", "protocol", "unreachable", "reset",
+        # 供应商 HTTP 层故障（BUG-16 第六轮实录：crouter 间歇返回
+        # "HTTP 500: ...可用渠道不存在"，曾被误判战术失败烧掉 T3 预算）
+        "http 5", "http 429", "渠道", "rate limit", "rate-limit",
+        "quota", "overloaded", "overload"))
 
 
 class Engine:
@@ -156,6 +160,9 @@ class Engine:
                 print(f"[engine] 无可用规划来源（LLM 失败且 {exc}），收束")
                 break
             done = self._drain_workers(goal)
+            # BUG-15：批次级持久化——旧语义只在 run() 返回后 save_state，进程被杀
+            # （监督循环窗口到期 kill/崩溃）会丢光内存台账成果；每批 worker 排空后落盘。
+            self.eng.save_state()
             if not done and not spawned:
                 rearmed = self._rearm_blocked()
                 if rearmed:

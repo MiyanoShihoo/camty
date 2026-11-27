@@ -494,6 +494,77 @@ class TestInfraFailBudget(unittest.TestCase):
         self.assertFalse(_is_infra_error(IndexError("pop from empty list")),
                           "脚本耗尽的 IndexError 是战术分类——既有重臂计数断言不受影响")
 
+    def test_provider_http_5xx_classified_infra(self):
+        """BUG-16：供应商 HTTP 5xx/渠道不可用必须判 infra——第六轮实录：
+        crouter 间歇返回 "HTTP 500: ...可用渠道不存在"，曾被误判战术失败烧掉 T3 预算。"""
+        self.assertTrue(_is_infra_error(RuntimeError(
+            'HTTP 500: {"error":{"message":"分组 Pro 下模型 GLM-5.3 的可用渠道不存在（retry）"}}')),
+            "供应商渠道不可用的 500 属 infra")
+        self.assertTrue(_is_infra_error(RuntimeError("HTTP 503: service overloaded")),
+                        "供应商过载 503 属 infra")
+        self.assertTrue(_is_infra_error(RuntimeError("HTTP 429: rate limit exceeded")),
+                        "限流 429 属 infra")
+
+
+class TestPeriodicSave(unittest.TestCase):
+    """BUG-15：findings 每批 worker 排空后落盘——被杀进程不丢内存台账。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_findings_persisted_per_drain_batch(self):
+        eng = make_eng(self.tmp)
+        saves = []
+        orig_save = eng.save_state
+
+        def counting_save():
+            saves.append(1)
+            orig_save()
+
+        eng.save_state = counting_save
+        # 两链条目制造三个规划轮次：T1 产出 → T2 消费 → 全 done 收束
+        plan1 = {"todolist": [
+            {"item_id": "T1", "title": "产出侦察", "depends_on": [], "status": "pending"},
+            {"item_id": "T2", "title": "利用", "depends_on": ["T1"], "status": "pending"}],
+            "spawn": ["T1"]}
+        plan2 = {"todolist": [
+            {"item_id": "T1", "title": "产出侦察", "depends_on": [], "status": "done"},
+            {"item_id": "T2", "title": "利用", "depends_on": ["T1"], "status": "pending"}],
+            "spawn": ["T2"]}
+        plan3 = {"todolist": [
+            {"item_id": "T1", "title": "产出侦察", "depends_on": [], "status": "done"},
+            {"item_id": "T2", "title": "利用", "depends_on": ["T1"], "status": "done"}],
+            "spawn": []}
+        router = MockRouter([
+            {"content": json.dumps(plan1), "tool_calls": []},        # planner 1
+            _tool_call(cid="c1", name="mock-findings"),              # worker T1 真实调用
+            {"content": "", "tool_calls": [
+                {"id": "c2", "name": "report-result",
+                 "arguments": {"verdict": "成功", "evidence": "产出 1 条 verified finding"}}]},
+            {"content": "产出完成", "tool_calls": []},                # worker T1 总结
+            {"content": json.dumps(plan2), "tool_calls": []},        # planner 2 → 派 T2
+            _tool_call(cid="c4", name="mock-subfinder"),             # worker T2 真实调用
+            {"content": "", "tool_calls": [
+                {"id": "c5", "name": "report-result",
+                 "arguments": {"verdict": "成功", "evidence": "利用完成"}}]},
+            {"content": "利用完成", "tool_calls": []},                # worker T2 总结
+            {"content": json.dumps(plan3), "tool_calls": []},        # planner 3 → 收束
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        engine.run()
+        self.assertGreaterEqual(len(saves), 2,
+                                "每批 worker 排空后都应 save_state（旧语义只在 run() 返回后保存）")
+        import sqlite3
+        from pathlib import Path as _Path
+
+        con = sqlite3.connect(str(_Path(self.tmp) / "engagements" / "port-eng" / "state.db"))
+        try:
+            count = con.execute("SELECT COUNT(*) FROM findings").fetchone()[0]
+        finally:
+            con.close()
+        self.assertGreaterEqual(count, 1, "worker 产出的 finding 必须已持久化到 state.db")
+        eng.close()
+
     def test_infra_failure_gets_extra_budget(self):
         """两次 infra 死亡吃加成预算重派，第 3 次派发成功 → done（战术预算下不可能）。"""
         eng = make_eng(self.tmp)
