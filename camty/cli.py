@@ -291,8 +291,8 @@ def main(argv: list[str] | None = None) -> None:
     p_engine.add_argument("--agent", action="store_true",
                            help="LLM 规划者（缺省用 pack plan: 段做确定性规划）")
     p_engine.add_argument("--workers", type=int, default=4, help="并行 worker 数（默认 4）")
-    p_engine.add_argument("--budget", type=int, default=80, dest="budget",
-                          help="总步数预算（默认 80）")
+    p_engine.add_argument("--budget", type=int, default=None, dest="budget",
+                          help="总步数预算（默认无上限；用户明确要求时才设上限）")
     p_engine.add_argument("--traffic", action="store_true", help="MITM 流量留痕")
     p_engine.add_argument("--traffic-port", type=int, default=8899, dest="traffic_port")
     p_engine.add_argument("--var", action="append", default=[], metavar="KEY=VALUE")

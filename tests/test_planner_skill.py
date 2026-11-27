@@ -73,5 +73,63 @@ class TestPlannerSkillInjection(unittest.TestCase):
         eng.close()
 
 
+class TestPriorKnowledgeHandoff(unittest.TestCase):
+    """侦察接力：prior_knowledge_file 的资产注入规划者与 worker 共享上下文。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_seed_injected_into_planner_and_worker(self):
+        seed = Path(self.tmp) / "seed.md"
+        seed.write_text(
+            "SEED_MARKER_X 已测绘端点：/Login POST(csrf,username,password)；"
+            "已排除：SQLi（postId 框架层整数绑定）", encoding="utf-8")
+        eng = make_eng(self.tmp, extra_cfg={"prior_knowledge_file": str(seed)})
+        router = MockRouter([
+            _plan(),
+            {"content": "", "tool_calls": [
+                {"id": "c1", "name": "mock-subfinder",
+                 "arguments": {"domain": "example.com"}}]},
+            {"content": "", "tool_calls": [
+                {"id": "c2", "name": "report-result",
+                 "arguments": {"verdict": "成功", "evidence": "完成"}}]},
+            {"content": "完成", "tool_calls": []},
+            _plan("done"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        engine.run()
+        systems = _planner_systems(router)
+        users = [m["content"] for role, msgs in router.calls if role == "decide"
+                 for m in msgs if m.get("role") == "user"]
+        self.assertTrue(any("SEED_MARKER_X" in u for u in users),
+                         "种子应注入规划者 user 提示词")
+        self.assertTrue(any("SEED_MARKER_X" in s for s in systems),
+                        "种子应注入 worker system 提示词")
+        self.assertTrue(any("侦察接力" in u for u in users))
+        eng.close()
+
+    def test_missing_seed_degrades_silently(self):
+        eng = make_eng(self.tmp,
+                       extra_cfg={"prior_knowledge_file": "no/such/seed.md"})
+        router = MockRouter([_plan(), _plan("done")])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        engine.run()  # 缺失不得抛异常、不得阻断交战
+        users = [m["content"] for role, msgs in router.calls if role == "decide"
+                 for m in msgs if m.get("role") == "user"]
+        self.assertFalse(any("侦察接力" in u for u in users),
+                         "种子缺失时不得注入接力块")
+        eng.close()
+
+    def test_seed_size_capped(self):
+        seed = Path(self.tmp) / "big.md"
+        seed.write_text("X" * 20000, encoding="utf-8")
+        eng = make_eng(self.tmp, extra_cfg={"prior_knowledge_file": str(seed)})
+        engine = Engine(eng, router=None, registry=build_registry())
+        block = engine._prior_knowledge_block()
+        self.assertLessEqual(len(block), 3000 + 200,
+                             "种子注入块受 PRIOR_KNOWLEDGE_LIMIT 钳制")
+        eng.close()
+
+
 if __name__ == "__main__":
     unittest.main()

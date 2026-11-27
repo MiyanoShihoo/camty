@@ -8,7 +8,7 @@
 ```bash
 pip install -r requirements.txt          # 缺依赖时也可 pip install --target vendor <pkg>
 pip install -r requirements-dev.txt      # 测试/CI 依赖（pytest + httpx2），跑测试或复现 CI 时安装
-python -m pytest tests/ -q               # 全绿（245 项）= 环境完好
+python -m pytest tests/ -q               # 全绿（382 项）= 环境完好
 python -m camty keys list                # 已配置的 LLM provider
 ```
 
@@ -34,8 +34,8 @@ python -m camty keys list                # 已配置的 LLM provider
 python -m camty run engagements/<name>.yaml --phase <phase_id> [--dry-run]
 # ③ 或全自动：全链 + 断点 + 自动报告
 python -m camty auto engagements/<name>.yaml
-# ④ 或引擎模式（LLM 规划者自主探索，预算限步；--traffic 开流量留痕）
-python -m camty engine engagements/<name>.yaml --agent --budget 30
+# ④ 或引擎模式（LLM 规划者自主探索，步数预算默认无上限；--traffic 开流量留痕）
+python -m camty engine engagements/<name>.yaml --agent
 # ⑤ 交付与验链
 python -m camty report engagements/<name>.yaml --format html   # /docx/src
 python -m camty audit engagements/<name>.yaml
@@ -44,7 +44,11 @@ python -m camty audit engagements/<name>.yaml
 上下文变量注入：`--var key=value`（可多次），在 pack 步骤里用 `{key}` 引用。
 多目标并行：`python -m camty multi a.yaml b.yaml`。
 
-## 3. 适配器速查（41 个；`requires_finding` = 需台账 verified 发现引用）
+**预算约定**：引擎步数预算默认**无上限**——除非用户明确要求，不要代用户设置
+`--budget` 上限；引擎运行时长由交战窗口/墙钟等外部条件约束。侦察接力
+（`prior_knowledge_file`）与 `planner_skill` 为可选配置，跨实例复用上轮资产。
+
+## 3. 适配器速查（42 个；`requires_finding` = 需台账 verified 发现引用）
 
 | 类别 | 适配器（name → 用途） |
 |---|---|

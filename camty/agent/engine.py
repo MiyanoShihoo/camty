@@ -16,6 +16,7 @@ import re
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from camty.adapters.base import ToolResult
 from camty.adapters.registry import REGISTRY
@@ -32,13 +33,14 @@ from camty.llm.router import ROLE_DECIDE
 from camty.tools import ToolUnavailable
 
 DEFAULT_WORKERS = 4
-DEFAULT_TOTAL_BUDGET = 80
+UNLIMITED_BUDGET = 10 ** 9  # 无上限哨兵：切片/比较/剩余量算术全部安全
 PER_INTENT_STEPS = 12
 PLAN_TIMEOUT = 150.0    # 规划调用超时：reasoning 模型长 prompt 实测 >45s（onyx-ai 实战校准）
 WORKER_TIMEOUT = 120.0  # worker 单次 LLM 调用超时
 MAX_PLAN_FAILURES = 3   # 规划连续失败次数 → 降级 pack 确定性模式
 MAX_RESPAWN = 2         # 同一 item 派意图上限（最多派发 MAX_RESPAWN 次）→ 死循环检测
 INFRA_EXTRA_BUDGET = 2  # INFRA-FAIL 项的重臂预算加成（供应商抖动不与战术失败同权）
+PRIOR_KNOWLEDGE_LIMIT = 3000  # 侦察接力种子正文上限（规划者+worker 共享注入）
 
 PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前态势维护攻击链 todolist。
 
@@ -122,7 +124,7 @@ def _is_infra_error(exc: BaseException) -> bool:
 class Engine:
     def __init__(self, eng: Engagement, router=None, registry: dict | None = None,
                  n_workers: int = DEFAULT_WORKERS,
-                 max_total_steps: int = DEFAULT_TOTAL_BUDGET):
+                 max_total_steps: int | None = None):
         self.eng = eng
         self.router = router
         self.registry = registry or REGISTRY
@@ -134,7 +136,11 @@ class Engine:
             mcpbridge.attach(eng.cfg, merged)
             self.registry = merged
         self.n_workers = n_workers
-        self.max_total_steps = max_total_steps
+        # 预算默认无上限（用户指令 2026-11-27：除非用户自己要求，不得代设上限）；
+        # None/非正数 → 无上限哨兵。显式正整数照常生效。
+        self.max_total_steps = (max_total_steps
+                                if isinstance(max_total_steps, int)
+                                and max_total_steps > 0 else UNLIMITED_BUDGET)
         self.graph = ExplorationGraph(eng)
         self.todolist = Todolist(eng)
         self._claim_lock = threading.Lock()
@@ -143,13 +149,16 @@ class Engine:
         self._spawn_counts: dict[str, int] = {}   # 死循环检测：item 派发次数
         self._rearm_counts: dict[str, int] = {}   # 重臂计数，防规划者状态乒乓
         self._skill_block: str | None = None     # planner_skill 方法论块（惰性加载缓存）
+        self._prior_block: str | None = None     # 侦察接力种子块（惰性加载缓存）
 
     # ---- 生命周期 ----
 
     def run(self) -> bool:
         goal = self._ensure_goal()
+        budget_text = ("无上限" if self.max_total_steps >= UNLIMITED_BUDGET
+                       else f"{self.max_total_steps} 步")
         print(f"=== 多 agent 引擎 {self.eng.name} | goal: {goal['title'][:80]} | "
-              f"workers: {self.n_workers} | 预算 {self.max_total_steps} 步")
+              f"workers: {self.n_workers} | 预算 {budget_text}")
         rounds = 0
         while self._steps < self.max_total_steps:
             rounds += 1
@@ -260,6 +269,7 @@ class Engine:
             (as_prompt(steer_notes) + "\n" if steer_notes else "")
             + f"交战目标: {goal['title']}\n"
             + ("任务全文:\n" + mission[:900] + "\n" if mission else "")
+            + self._prior_knowledge_block()
             + f"资产覆盖: {self.eng.assets.summary()}\n"
             f"台账:\n{ledger_digest(self.eng)}\n"
             f"当前 todolist:\n{self.todolist.summary()[:1000]}\n"
@@ -345,6 +355,28 @@ class Engine:
             return ""
         return (f"\n\n编排方法论技能（{name}，按其纪律执行规划；其中示例按本交战语义映射，"
                 f"不适用部分按最小充分原则跳过）:\n{body}")
+
+    def _prior_knowledge_block(self) -> str:
+        """侦察接力：上轮实例的攻击面资产 → 规划者/worker 共享上下文。
+
+        同一考题的应用结构跨实例不变——上轮已测绘的端点/参数清单、被证据
+        排除的向量直接复用，省去每窗 30-45 分钟的重复侦察（六轮实验实录：
+        每窗前 30+ 分钟都在重新发现上一窗已知的事实）。配置
+        prior_knowledge_file: <路径>；缺失/为空时静默降级。
+        """
+        if self._prior_block is None:
+            path = str(self.eng.cfg.get("prior_knowledge_file") or "").strip()
+            text = ""
+            if path:
+                try:
+                    text = Path(path).read_text(encoding="utf-8",
+                                                 errors="replace")[:PRIOR_KNOWLEDGE_LIMIT]
+                except OSError:
+                    text = ""
+            self._prior_block = (
+                f"\n\n侦察接力（上轮实例资产——应用结构不变，直接复用，不必重探）:\n{text}\n"
+                if text.strip() else "")
+        return self._prior_block
 
     def _pack_plan(self, goal: dict) -> None:
         """确定性模式：pack plan: 段 → todolist（首次），requires 由引擎照常校验。"""
@@ -586,6 +618,7 @@ class Engine:
             worker_system += f"\n{blackboard}\n"
         if constraints:
             worker_system += f"\n{constraints}\n"
+        worker_system += self._prior_knowledge_block()
         messages = [
             {"role": "system", "content": worker_system},
             {"role": "user", "content": f"开始执行意图: {intent['title']}"},

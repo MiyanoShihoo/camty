@@ -17,6 +17,7 @@ import unittest
 from camty.agent.engine import (
     INFRA_EXTRA_BUDGET,
     MAX_RESPAWN,
+    UNLIMITED_BUDGET,
     Engine,
     _is_infra_error,
 )
@@ -624,6 +625,37 @@ class TestPeriodicSave(unittest.TestCase):
         self.assertFalse(router.worker_script, "worker 脚本恰好耗尽——无第 5 次派发")
         eng.close()
 
-
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUnlimitedBudgetDefault(unittest.TestCase):
+    """预算默认无上限（用户指令）：None/非正数 → UNLIMITED_BUDGET 哨兵。
+
+    除非用户明确要求（显式正整数），不代设步数上限；无上限经超大整数哨兵实现，
+    切片/比较/剩余量算术全部安全（不用 float('inf')——intents[:inf] 会炸）。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_default_is_unlimited(self):
+        eng = make_eng(self.tmp)
+        engine = Engine(eng, router=None, registry=build_registry())
+        self.assertEqual(engine.max_total_steps, UNLIMITED_BUDGET,
+                         "省参调用不得引入上限——预算默认无上限（用户指令）")
+        eng.close()
+
+    def test_explicit_budget_respected(self):
+        eng = make_eng(self.tmp)
+        engine = Engine(eng, router=None, registry=build_registry(), max_total_steps=10)
+        self.assertEqual(engine.max_total_steps, 10,
+                         "用户明确要求的上限必须生效")
+        eng.close()
+
+    def test_nonpositive_treated_as_unlimited(self):
+        eng = make_eng(self.tmp)
+        engine = Engine(eng, router=None, registry=build_registry(), max_total_steps=0)
+        self.assertEqual(engine.max_total_steps, UNLIMITED_BUDGET,
+                         "0/负数视为'未设限'，不得钳死引擎")
+        eng.close()
