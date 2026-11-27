@@ -386,3 +386,19 @@
 - 回归：tests/test_planner_skill.py 增至 6 项（种子注入/缺失降级/大小钳制）、
   tests/test_engine_fixes.py 增 TestUnlimitedBudgetDefault 3 项；
   全量 **382 passed**，README 计数同步。
+
+## R5e：上游 429 限流治理——LLM 全局节流 + 指数退避（用户实录："上游429 请求过快了"）
+
+依据：第七轮实测——4 workers + planner 并发把上游打爆，表现为 Remote end
+closed 连发；用户确认上游在 429 限流。
+
+- **全局节流**：LLMRouter 全实例共享限速——相邻调用至少隔
+  CAMTY_LLM_MIN_INTERVAL 秒（默认 2s ≈ ≤30 RPM），锁内 monotonic 排队。
+- **429 指数退避**：命中 429/rate limit/too many requests → 退避
+  CAMTY_LLM_429_BACKOFF×次数（默认 20s）重试同候选至 CAMTY_LLM_429_RETRIES
+  次（默认 2），非 429 错误维持原池退避语义（fail-fast 不吃退避）。
+- **自适应间隔**：429 后 _min_interval 翻倍（上限 30s），成功后逐步减半回基线。
+- **惰性初始化**：节流状态 _ensure_throttle 兜底——既有测试用 __new__ 构造
+  裸实例绕过 __init__，首轮全量暴露 3 例 AttributeError，已修。
+- 回归：tests/test_platform.py TestLLMThrottle 4 项（节流间隔/429 退避成功/
+  成功回基线/非 429 快速失败）；全量 **386 passed**，README/AGENTS 计数同步。

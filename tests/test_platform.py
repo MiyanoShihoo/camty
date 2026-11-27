@@ -321,5 +321,80 @@ class TestDocxReport(unittest.TestCase):
             tmp.cleanup()
 
 
+# ---------------------------------------------------------------------------
+# 上游 429 限流治理：全局节流 + 429 退避重试 + 自适应间隔（第七轮实录）
+# ---------------------------------------------------------------------------
+
+class TestLLMThrottle(unittest.TestCase):
+    """上游 429 限流治理：全局节流 + 429 退避重试 + 自适应间隔（第七轮实录）。"""
+
+    OK = {"choices": [{"message": {"content": "ok"}}], "usage": {}}
+
+    def _router(self, min_interval: float = 0.05):
+        import camty.llm.router as rt
+
+        with mock.patch.object(rt, "DEFAULT_LLM_MIN_INTERVAL", min_interval),                 tempfile.TemporaryDirectory() as tmp:
+            router = rt.LLMRouter(vault_path=Path(tmp) / "none.json")
+        router.providers["oai"] = rt.ProviderConfig(
+            "oai", "openai", "https://api.example.com/v1", "sk-x", {"decide": "gpt"})
+        return router
+
+    def test_throttle_spacing(self):
+        import time as _t
+
+        import camty.llm.router as rt
+
+        router = self._router(min_interval=0.4)
+        with mock.patch.object(rt.LLMRouter, "_post", return_value=dict(self.OK)):
+            t0 = _t.monotonic()
+            router.chat("decide", [{"role": "user", "content": "a"}])
+            router.chat("decide", [{"role": "user", "content": "b"}])
+            self.assertGreaterEqual(_t.monotonic() - t0, 0.35,
+                                    "相邻两次调用应被全局节流隔开 ≥ min_interval")
+
+    def test_429_backoff_then_success(self):
+        import camty.llm.router as rt
+
+        router = self._router(min_interval=0.05)
+        calls = []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) <= 2:
+                raise rt.LLMError("HTTP 429: too many requests")
+            return dict(self.OK)
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=flaky),                 mock.patch.object(rt, "LLM_429_BACKOFF", 0.05),                 mock.patch.object(rt, "LLM_429_RETRIES", 2):
+            out = router.chat("decide", [{"role": "user", "content": "a"}])
+        self.assertEqual(out["content"], "ok", "429 退避后应重试成功")
+        self.assertEqual(len(calls), 3, "两次 429 后第三次成功（不换候选不放弃）")
+        self.assertGreater(router._min_interval, router._base_interval,
+                            "429 后节流间隔应自适应拉长")
+
+    def test_interval_recovers_after_success(self):
+        router = self._router(min_interval=0.05)
+        import camty.llm.router as rt
+
+        with mock.patch.object(rt.LLMRouter, "_post", return_value=dict(self.OK)):
+            router.chat("decide", [{"role": "user", "content": "a"}])
+        self.assertEqual(router._min_interval, router._base_interval,
+                          "成功调用后间隔应回落到基线（不永久惩罚）")
+
+    def test_non_429_error_fails_fast(self):
+        import camty.llm.router as rt
+
+        router = self._router(min_interval=0.05)
+        calls = []
+
+        def broken(*args, **kwargs):
+            calls.append(1)
+            raise rt.LLMError("HTTP 500: internal error")
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=broken),                 mock.patch.object(rt, "LLM_429_BACKOFF", 0.05):
+            with self.assertRaises(rt.LLMError):
+                router.chat("decide", [{"role": "user", "content": "a"}])
+        self.assertEqual(len(calls), 1, "非 429 错误不进退避重试（走池退避原语义）")
+
+
 if __name__ == "__main__":
     unittest.main()

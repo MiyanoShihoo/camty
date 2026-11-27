@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -28,6 +29,18 @@ ROLE_DECIDE = "decide"
 ROLE_REPORT = "report"
 ROLES = (ROLE_RECON, ROLE_DECIDE, ROLE_REPORT)
 KINDS = ("openai", "responses", "anthropic")
+
+# 上游限流（429）治理（第七轮实录：4 workers + planner 并发把上游打爆，
+# 表现为 Remote end closed / 429）。全局节流 + 429 指数退避 + 自适应间隔。
+DEFAULT_LLM_MIN_INTERVAL = float(os.environ.get("CAMTY_LLM_MIN_INTERVAL", "2.0"))
+LLM_429_BACKOFF = float(os.environ.get("CAMTY_LLM_429_BACKOFF", "20.0"))
+LLM_429_RETRIES = int(os.environ.get("CAMTY_LLM_429_RETRIES", "2"))
+MAX_LLM_INTERVAL = 30.0
+
+
+def _is_rate_limit_error(message: str) -> bool:
+    low = message.lower()
+    return ("429" in low or "rate limit" in low or "too many requests" in low)
 
 
 class LLMError(RuntimeError):
@@ -122,6 +135,36 @@ class LLMRouter:
         self.usage = UsageLog(self.vault_path.parent / "usage.jsonl")
         self.providers: dict[str, ProviderConfig] = {}
         self._load()
+        self._ensure_throttle()
+
+    def _ensure_throttle(self) -> None:
+        """节流状态惰性初始化（测试可用 __new__ 构造裸实例绕过 __init__）。"""
+        if hasattr(self, "_throttle_lock"):
+            return
+        self._throttle_lock = threading.Lock()
+        self._next_call_ts = 0.0
+        self._base_interval = DEFAULT_LLM_MIN_INTERVAL
+        self._min_interval = self._base_interval
+
+    def _throttle(self) -> None:
+        """全局节流：相邻两次 LLM 调用至少隔 _min_interval 秒（429 自适应拉长）。"""
+        self._ensure_throttle()
+        with self._throttle_lock:
+            now = time.monotonic()
+            wait = self._next_call_ts - now
+            if wait > 0:
+                time.sleep(wait)
+            self._next_call_ts = max(now, self._next_call_ts) + self._min_interval
+
+    def _on_rate_limited(self) -> None:
+        self._ensure_throttle()
+        with self._throttle_lock:
+            self._min_interval = min(self._min_interval * 2, MAX_LLM_INTERVAL)
+
+    def _on_success(self) -> None:
+        self._ensure_throttle()
+        with self._throttle_lock:
+            self._min_interval = max(self._base_interval, self._min_interval * 0.5)
 
     def _load(self) -> None:
         if not self.vault_path.exists():
@@ -214,25 +257,39 @@ class LLMRouter:
             )
         last_exc: Exception | None = None
         for cfg, model in candidates:
-            try:
-                if cfg.kind == "anthropic":
-                    result = self._chat_anthropic(cfg, model, messages, tools, timeout)
-                elif cfg.kind == "responses":
-                    result = self._chat_responses(cfg, model, messages, tools, timeout)
-                else:
-                    result = self._chat_openai(cfg, model, messages, tools, timeout)
-                usage = result.get("usage") or {}
-                self.usage.record(
-                    role, cfg.name, model,
-                    prompt_tokens=usage.get("prompt_tokens", 0),
-                    completion_tokens=usage.get("completion_tokens", 0),
-                    ok=True)
-                return result
-            except LLMError as exc:
-                self.usage.record(role, cfg.name, model, ok=False, error=str(exc))
-                last_exc = exc
-                if len(candidates) > 1:
-                    print(f"[llm-pool] {cfg.name} 调用失败，切换下一候选: {exc}")
+            attempt = 0
+            while True:
+                self._throttle()
+                try:
+                    if cfg.kind == "anthropic":
+                        result = self._chat_anthropic(cfg, model, messages, tools, timeout)
+                    elif cfg.kind == "responses":
+                        result = self._chat_responses(cfg, model, messages, tools, timeout)
+                    else:
+                        result = self._chat_openai(cfg, model, messages, tools, timeout)
+                    self._on_success()
+                    usage = result.get("usage") or {}
+                    self.usage.record(
+                        role, cfg.name, model,
+                        prompt_tokens=usage.get("prompt_tokens", 0),
+                        completion_tokens=usage.get("completion_tokens", 0),
+                        ok=True)
+                    return result
+                except LLMError as exc:
+                    self.usage.record(role, cfg.name, model, ok=False, error=str(exc))
+                    last_exc = exc
+                    attempt += 1
+                    if _is_rate_limit_error(str(exc)) and attempt <= LLM_429_RETRIES:
+                        backoff = LLM_429_BACKOFF * attempt
+                        self._on_rate_limited()
+                        print(f"[llm] {cfg.name} 上游限流（429），退避 {backoff:.0f}s 后重试"
+                              f"（{attempt}/{LLM_429_RETRIES}，节流间隔自适应拉长至 "
+                              f"{self._min_interval:.1f}s）")
+                        time.sleep(backoff)
+                        continue
+                    if len(candidates) > 1:
+                        print(f"[llm-pool] {cfg.name} 调用失败，切换下一候选: {exc}")
+                    break  # 换下一候选
         raise last_exc  # type: ignore[misc]
 
     @staticmethod
