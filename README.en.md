@@ -9,8 +9,8 @@
 English | [简体中文](README.md)
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/tests-428%20passed-brightgreen)
-![Adapters](https://img.shields.io/badge/adapters-42-orange)
+![Tests](https://img.shields.io/badge/tests-433%20passed-brightgreen)
+![Adapters](https://img.shields.io/badge/adapters-43-orange)
 ![License](https://img.shields.io/badge/license-Apache%202.0-black)
 
 </div>
@@ -21,13 +21,13 @@ English | [简体中文](README.md)
 
 Camty is an **auditable red-team engagement workbench**: it puts every action of a penetration test — recon & mapping, vulnerability verification, privilege escalation, lateral movement, evidence archiving, report generation — onto one pipeline, with scope guardrails, an audit hash chain (with optional HMAC and anchoring for tamper evidence), and an evidence ledger, so **every step is compliant, replayable, and deliverable**.
 
-It is at once a toolbox (41 structured adapters), a command console (multi-agent engine + web panel), and an archive (dual-graph cognition + lineage ledger + three-format reports).
+It is at once a toolbox (43 structured adapters), a command console (multi-agent engine + web panel), and an archive (dual-graph cognition + lineage ledger + three-format reports).
 
 ## Strengths
 
 **1. Evidence-chain-first governance.** Deny-by-default scope whitelist (DNS-resolution checked), per-action JSONL audit with hash chaining (local edits always break the chain; with `CAMTY_AUDIT_KEY` or saved anchors it also detects full-rewrite-with-recompute and tail truncation; replayable), exploitation actions hard-gated on verified findings by ID, findings carry lineage (`F-003 ← F-001` shows exactly where an exploit chain came from).
 
-**2. 41 structured adapters.** External tools (subfinder/httpx/nuclei/fscan) + purpose-built weapons (js-recon frontend mapping, inj-probe multi-carrier injection with 7 evasion variants, authz-probe authorization matrix, code-audit white-box, mail-code OTP retrieval, osint-recon target profiling, cve-intel CVE matching, hashcrack GPU cracking) + full AD suite (13 impacket tools + 5 lateral engines) + C2 trio. Tool output flows into the ledger and asset graph automatically.
+**2. 43 structured adapters.** External tools (subfinder/httpx/nuclei/fscan) + purpose-built weapons (js-recon frontend mapping, inj-probe multi-carrier injection with 7 evasion variants, sqli-blind-extract bit-by-bit blind SQLi extraction, authz-probe authorization matrix, code-audit white-box, mail-code OTP retrieval, osint-recon target profiling, cve-intel CVE matching, hashcrack GPU cracking) + full AD suite (13 impacket tools + 5 lateral engines) + C2 trio. Tool output flows into the ledger and asset graph automatically.
 
 **3. Multi-agent engine with dual-graph cognition.** An LLM planner reads the ledger and asset coverage to build an attack-chain todolist; N workers claim intents in parallel and write back. Asset graph (source of truth + coverage) and exploration graph (intent lineage) resume across restarts; rate-limit backoff, automatic degradation to deterministic mode on repeated LLM failure, and human-in-the-loop steering at any moment.
 
@@ -45,7 +45,7 @@ pip install -r requirements.txt                    # or: pip install --target ve
 pip install -r requirements-dev.txt                # test/CI deps (pytest + httpx2), installed separately from runtime deps
 python -m camty keys set main --kind openai --base-url https://api.deepseek.com/v1 \
     --api-key sk-xxx --model-decide deepseek-reasoner   # LLM for engine/approvals
-python -m pytest tests/ -q                         # 428-test self check
+python -m pytest tests/ -q                         # 433-test self check
 ```
 
 Camty supports Python 3.10–3.13 (verified by the CI matrix on Ubuntu and Windows).
@@ -120,10 +120,10 @@ camty/
 │   ├── traffic.py            #   MITM traffic-capture proxy (CA + per-host certs + scope)
 │   ├── mcpbridge.py          #   MCP bridge (external MCP servers → adapters)
 │   ├── notify.py             #   IM push (Feishu/DingTalk/WeCom/TG/webhook)
-│   ├── adapters/             #   41 structured adapters
+│   ├── adapters/             #   43 structured adapters
 │   │   ├── mapping:   osint-recon / subfinder / httpx / js-recon / secret-scan / dir-scan / cve-intel / scopesentry-sync
 │   │   ├── browser:   browser-visit / browser-action (tri-state stealth, A/B sessions)
-│   │   ├── injection: inj-probe / sqli-probe / sqli-exploit (7-variant evasion + chunked)
+│   │   ├── injection: inj-probe / sqli-probe / sqli-exploit / sqli-blind-extract (7-variant evasion + chunked + bit-by-bit blind extraction)
 │   │   ├── authz:     authz-probe (A/B matrix + forced browsing)
 │   │   ├── cracking: hashcrack (hashcat GPU; JWT/NTLM/Kerberoast/bcrypt auto-detect)
 │   │   ├── AD:       fscan / smb-enum / samr-enum / ad-users / ad-computers / delegation-find /
@@ -167,7 +167,7 @@ camty/
 │   └── deploy/               #   deploy kit (systemd/Caddyfile/env/deploy.sh/selfcheck.sh)
 ├── packs/                    # scenario packs: single-web / ext-web / int-ad
 ├── playbooks/                # tactic playbooks: web/ (10+ service fingerprints) + ad/
-├── tests/                    # 428 tests (28 suites: engine/authz/adversarial/MITM E2E/cracking)
+├── tests/                    # 433 tests (29 suites: engine/authz/adversarial/MITM E2E/cracking)
 ├── scripts/                  # helpers (build_beacon/pack_xor/smoke_browser/fetch_tools/build_dist)
 ├── docs/                     # design.md + c2-design.md (protocol & roadmap)
 ├── engagements/              # engagement configs (demo templates; real data gitignored)

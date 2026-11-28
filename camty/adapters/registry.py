@@ -39,6 +39,7 @@ from camty.adapters.lateral import LateralMoveAdapter
 from camty.adapters.nuclei import NucleiAdapter
 from camty.adapters.recon_web import DirScanAdapter, SecretScanAdapter
 from camty.adapters.smb_enum import SmbEnumAdapter
+from camty.adapters.sqli_blind_extract import SqliBlindExtractAdapter
 from camty.adapters.sqli_exploit import SqliExploitAdapter
 from camty.adapters.sqli_probe import SqliProbeAdapter
 from camty.adapters.subfinder import SubfinderAdapter
@@ -60,6 +61,7 @@ _ADAPTERS: list[ToolAdapter] = [
     BrowserActionAdapter(),
     SqliProbeAdapter(),
     SqliExploitAdapter(),
+    SqliBlindExtractAdapter(),
     InjProbeAdapter(),
     AuthzProbeAdapter(),
     MailCodeAdapter(),

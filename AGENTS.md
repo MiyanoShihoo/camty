@@ -8,7 +8,7 @@
 ```bash
 pip install -r requirements.txt          # 缺依赖时也可 pip install --target vendor <pkg>
 pip install -r requirements-dev.txt      # 测试/CI 依赖（pytest + httpx2），跑测试或复现 CI 时安装
-python -m pytest tests/ -q               # 全绿（428 项）= 环境完好
+python -m pytest tests/ -q               # 全绿（433 项）= 环境完好
 python -m camty keys list                # 已配置的 LLM provider
 ```
 
@@ -48,13 +48,14 @@ python -m camty audit engagements/<name>.yaml
 `--budget` 上限；引擎运行时长由交战窗口/墙钟等外部条件约束。侦察接力
 （`prior_knowledge_file`）与 `planner_skill` 为可选配置，跨实例复用上轮资产。
 
-## 3. 适配器速查（42 个；`requires_finding` = 需台账 verified 发现引用）
+## 3. 适配器速查（43 个；`requires_finding` = 需台账 verified 发现引用）
 
 | 类别 | 适配器（name → 用途） |
 |---|---|
 | 测绘 | `osint-recon`（目标画像，交战第一发）→ `subfinder` 子域 → `httpx` 存活指纹 → `js-recon` 前端端点 → `secret-scan` 泄露 → `dir-scan` 目录 → `cve-intel` 指纹 CVE 匹配 |
 | 浏览器 | `browser-visit`（渲染测绘，stealth 三态）/ `browser-action`（交互，支持 `session_name` A/B 双账号、`save_session` 会话持久化） |
 | 注入 | `inj-probe`（GET/POST/JSON 多载体 × sqli/xss/ssti/cmd/时间盲，`evasion:true` 开七变体混淆）/ `sqli-probe` / `sqli-exploit`（利用级） |
+| 盲注提取 | `sqli-blind-extract`（time/boolean oracle 逐字符二分提取，利用级） |
 | 越权 | `authz-probe`（A/B 会话平行越权 + 强制浏览） |
 | 破解 | `hashcrack`（hashcat GPU；JWT/NTLM/Kerberoast/bcrypt 自动识别；破解成功 → 台账 verified 凭据） |
 | AD/内网 | `fscan` 主机端口 → `smb-enum` / `samr-enum` / `ad-users` / `ad-computers` / `delegation-find`（只读枚举）→ `kerberoast-check` / `asreproast-check`（取票据）→ `secretsdump` / `laps-read` / `gpp-password` / `keylist`（凭据获取，利用级）→ `cred-test` → `lateral-move`（5 引擎）→ `machine-account` / `rbcd-set` / `ticket-forgery` / `ntlmrelay`（高影响） |

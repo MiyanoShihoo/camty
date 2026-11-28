@@ -572,3 +572,54 @@ blocked（fail-closed）。
   WAF/captcha、403/forbidden/denied、429/rate limit 特征分类，在 tool 响应里附
   attribution 提示（换路径/降频/提升凭据），干净结果不带噪声。
 - 回归：TestPlatformDenyFraming + TestG5Attribution 共 5 项。
+
+## R8：sqli-blind-extract 盲注提取武器（第十轮失败解剖：有原语无武器）
+
+- **第十轮实锤（2h 窗口 0/3，scripts/pe2_buglog.md）**：引擎验证了 time-blind SQLi
+  （F-001，全窗唯一 finding）却拿不下逐位提取——sqli-exploit 只支持 UNION/error
+  通道 + version/user/database 三个硬编码目标，参数化查询堵死 UNION/error 后
+  time-blind 通道无工具可用。引擎被迫用浏览器手工搭建提取循环：T19（inj-probe
+  内置模板与 sqli-probe 通道全证伪）→ T20（httpx 不能发 POST body、直发 HTTP
+  全通道证伪）→ T21（发明浏览器内 JS 延时差测量新路线）→ T22（exploit server
+  发页面 + 等待 JS 跑完提取循环）——大半窗口耗在"发明测量通道"上，150+ 次
+  LLM 步全花在工具该做的事上，逐位凭据提取在窗口内未走完。
+- **武器化**：`sqli-blind-extract`（`camty/adapters/sqli_blind_extract.py`）把
+  提取循环坍缩成一次工具调用（利用级，requires_finding 引 F-001 这类已验证
+  注入点；worker 给请求模板 + 目标 SQL 表达式即可）：
+  - oracle 二分提取引擎：`time`（时延差）/`boolean`（marker）两种测量函数，
+    二分骨架共用（LENGTH 定长 → ASCII 逐字符，均在 charset 范围内二分）；
+  - 校准 fail-closed：纯假（1=2）测 baseline、纯真（1=1）确认时延，真值时延
+    < delay×60% 即报"oracle 不生效"（payload 语法不符/延时函数不可用/时延被吞
+    都不瞎猜）；min 统计抗噪（时延抖动只会让测量变慢，min 逼近真值）；
+  - 噪声鲁棒：confirm_rounds 次测量多数表决（默认 2）；单次测量落歧义带
+    （baseline+0.3d ~ baseline+0.7d）不占票、补测（上限 rounds+4）；判定无
+    共识整轮重试（上限 3）仍无共识 → fail-closed；连续 5 次请求异常 →
+    fail-closed；超 max_len 按 max_len 截断 + warning，charset 上下界越界
+    warning + `?` 占位（不静默给错字符）；
+  - 请求实现：裸 urllib.request（与 http_fp 的 urllib 回退同代理语义——
+    Windows 吃注册表系统代理；不走 curl_cffi，要精确计时与控制），
+    time.monotonic() 计时，per-request timeout = delay×3 + baseline×2，
+    每请求先过 ctx.scope.require（scope 校验 + min_interval 节流）；
+    只读边界：payload_template/target_expr 含破坏性 SQL（DROP/TRUNCATE/
+    DELETE FROM/INSERT INTO/UPDATE SET/ALTER）直接拒绝（对齐 sqli-exploit
+    的"只做提取，不写不删"）；
+  - 产出：提取值 + findings=[{template: sqli/blind-extraction, severity:
+    critical, verified: True}]（提取本身即验证——数据真实来自 oracle 回答）；
+    evidence 全文含校准数字、逐请求日志与统计；失败语义：报错 ToolResult
+    不产 finding，中途部分结果放 data.partial（调试可见、不算成功）。
+- **注册与计数**：registry.py 登记第 43 个适配器；AGENTS.md 速查表 42→43
+  加"盲注提取"行、自检计数 428→433；README.md/README.en.md badge 与正文
+  同步（adapters 42→43、tests 428→433、套件 28→29）。
+- **新增测试**：`tests/test_sqli_blind.py` 共 5 个——本地 mini-DB oracle
+  服务器（http.server + threading，SECRET=11 字符大小写数字符号混合；time
+  模式响应体恒一致只有时延差泄密，boolean 模式 marker 判真假）：(1) time
+  oracle 全链提取（校准/测长/逐字符 ~100 请求逐位还原 SECRET + verified
+  critical finding + evidence 落盘）；(2) 校准失败 fail-closed（oracle 真值
+  只睡 0.25s、适配器预期 3s → 报错、零 finding、不进提取循环）；(3)
+  boolean oracle 提取成功；(4) requires_finding/requires_confirm 旗标与
+  注册在案（引擎层 _gate_finding 已有测试覆盖）；(5) scope 白名单外域名
+  拒绝（DNS mock，无出站）。no_proxy 让 127.0.0.1 直连（getproxies 走 env
+  路径短路 Windows 注册表代理），计时不受本机系统代理干扰；
+  TRUE_SLEEP=0.25 + confirm_rounds=1，目标套件实测 13.5s（预算 <30s）。
+- 全量测试：`python -m pytest tests/ -q` → 433 passed（基线 428 + 新增 5，
+  既有测试无失败；tests/test_hygiene.py 盘符/计数守卫绿）。

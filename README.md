@@ -9,8 +9,8 @@
 [English](README.en.md) | 简体中文
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/tests-428%20passed-brightgreen)
-![Adapters](https://img.shields.io/badge/adapters-42-orange)
+![Tests](https://img.shields.io/badge/tests-433%20passed-brightgreen)
+![Adapters](https://img.shields.io/badge/adapters-43-orange)
 ![License](https://img.shields.io/badge/license-Apache%202.0-black)
 
 </div>
@@ -21,15 +21,15 @@
 
 Camty 是一套**可审计的红队交战工作台**：把一次渗透测试的全部动作——侦察测绘、漏洞验证、权限提升、横向移动、证据归档、报告生成——纳入同一条流水线，用范围护栏、审计哈希链和证据台账保证**每一步都合规、可回放、可交付**。
 
-它同时是工具箱（41 个结构化适配器）、指挥台（多 agent 引擎 + Web 面板）和档案库（双图认知 + 血缘台账 + 三态报告）。
+它同时是工具箱（43 个结构化适配器）、指挥台（多 agent 引擎 + Web 面板）和档案库（双图认知 + 血缘台账 + 三态报告）。
 
 ## 强势点
 
 **1. 证据链优先的交战治理**
 范围白名单 deny-by-default（DNS 解析防绕过）、每动作落 JSONL 审计哈希链（局部篡改必断链，可回放；配置 `CAMTY_AUDIT_KEY` 或保存锚点后可检测全量重算重写与尾部截断）、利用级动作必须引用台账中已验证发现（finding-ID 硬门控）、发现带血缘（`F-003 ← F-001` 一眼看清利用链从哪来）。
 
-**2. 41 个结构化适配器**
-外部工具（subfinder/httpx/nuclei/fscan）+ 自研武器（js-recon 前端测绘、inj-probe 多载体注入七变体、authz-probe 鉴权矩阵、code-audit 白盒审计、mail-code 验证码收件、osint-recon 目标画像、cve-intel CVE 情报、hashcrack GPU 破解）+ 内网全家桶（impacket 13 件 + 5 引擎横向移动）+ C2 三件套。工具输出自动进台账与资产图。
+**2. 43 个结构化适配器**
+外部工具（subfinder/httpx/nuclei/fscan）+ 自研武器（js-recon 前端测绘、inj-probe 多载体注入七变体、sqli-blind-extract 盲注逐位提取、authz-probe 鉴权矩阵、code-audit 白盒审计、mail-code 验证码收件、osint-recon 目标画像、cve-intel CVE 情报、hashcrack GPU 破解）+ 内网全家桶（impacket 13 件 + 5 引擎横向移动）+ C2 三件套。工具输出自动进台账与资产图。
 
 **3. 多 agent 引擎（双图认知）**
 LLM 规划者读台账与资产覆盖度生成攻击链 todolist，N 个 worker 并行领意图执行并写回；资产图（真值库 + 覆盖度）与探索图（意图血缘）断点续跑；限流退避、连续失败自动降级确定性模式、人在环路随时转向。
@@ -50,7 +50,7 @@ git clone https://github.com/MiyanoShihoo/camty.git && cd camty
 pip install -r requirements.txt                    # 或 pip install --target vendor <pkg>
 pip install -r requirements-dev.txt                # 测试/CI 依赖（pytest + httpx2），与运行依赖分开安装
 python -m camty keys set main --kind openai --base-url https://api.deepseek.com/v1     --api-key sk-xxx --model-decide deepseek-reasoner   # 配置 LLM（引擎/审批用）
-python -m pytest tests/ -q                         # 428 项自检
+python -m pytest tests/ -q                         # 433 项自检
 ```
 
 支持 Python 3.10–3.13（CI 矩阵在 Ubuntu/Windows 实测）。
@@ -125,10 +125,10 @@ camty/
 │   ├── traffic.py            #   MITM 流量留痕代理（CA + 动态证书 + scope 纵深）
 │   ├── mcpbridge.py          #   MCP 工具桥（外部 MCP 服务器 → 适配器）
 │   ├── notify.py             #   IM 推送（飞书/钉钉/企微/TG/webhook）
-│   ├── adapters/            #   41 个结构化适配器（工具集成层）
+│   ├── adapters/            #   43 个结构化适配器（工具集成层）
 │   │   ├── 测绘:  osint-recon / subfinder / httpx / js-recon / secret-scan / dir-scan / cve-intel / scopesentry-sync
 │   │   ├── 浏览器: browser-visit / browser-action（stealth 三态、A/B 双账号会话）
-│   │   ├── 注入:  inj-probe / sqli-probe / sqli-exploit（七变体 evasion + chunked）
+│   │   ├── 注入:  inj-probe / sqli-probe / sqli-exploit / sqli-blind-extract（七变体 evasion + chunked + 盲注逐位提取）
 │   │   ├── 越权:  authz-probe（A/B 鉴权矩阵 + 强制浏览）
 │   │   ├── 破解:  hashcrack（hashcat GPU，JWT/NTLM/Kerberoast/bcrypt 自动识别）
 │   │   ├── AD:   fscan / smb-enum / samr-enum / ad-users / ad-computers / delegation-find /
@@ -173,7 +173,7 @@ camty/
 ├── packs/                    # 场景包：single-web / ext-web / int-ad（阶段链 + 攻击图）
 ├── playbooks/                # 战术手册：web/（10+ 服务指纹应对）+ ad/（ASREP/Kerberoast/
 │                             #   LAPS/委派/SMB relay）
-├── tests/                    # 428 项测试（28 个套件：引擎/越权/对抗/MITM E2E/破解实测...）
+├── tests/                    # 433 项测试（29 个套件：引擎/越权/对抗/MITM E2E/破解实测...）
 ├── scripts/                  # 辅助（build_beacon/pack_xor/smoke_browser/fetch_tools/build_dist）
 ├── docs/                     # design.md + c2-design.md（协议与路线）
 ├── engagements/              # 交战配置（demo 模板；真实交战数据被 .gitignore 隔离）
