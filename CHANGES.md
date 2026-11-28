@@ -454,3 +454,121 @@ blocked（fail-closed）。
   中间产物（csrf/token/已设凭据）复用续作——复用既有基建，零新增机制。
 - 回归：test_artex_port.py TestSelectorRetry 3 项（重试成功/持续超时上抛/非超时
   不重试）+ 提示词规则断言；计数同步随全量确认。
+
+## R7-A：ARTEX 四机制移植批次 A——transcript 持久化 / 意图三态制 / settlement 收尾轮 / model_error 自动重跑
+
+- 任务号：R7-A（批次 A；llm/router.py 由批次 B 并行处理，本批未触碰）
+- 涉及文件：`camty/agent/engine.py`、`camty/storage.py`、`camty/agent/explore.py`、
+  `tests/test_engine_fixes.py`、`README.md`、`README.en.md`
+- ARTEX 出处（只读对照，Python 落地非抄写）：
+  - 机制 1 worker transcript 持久化：`agent/worker.go:497-516`（Resume——会话
+    锚定意图、transcript 落盘、重领时 prior + "继续执行。"）；
+  - 机制 2 意图三态制 + blocked_reason：`server/engine.go:1130-1153`（终态分流：
+    撞步数 ≠ 完成，max_turns/timeout → exhausted，err → blocked，正常 → done）；
+  - 机制 3 settlement 收尾轮：`agent/wrapup.go:94-100`（预算墙前注入收尾词 +
+    MaxTurns 轮数上限，强制把已识别未写回的结论落库）；
+  - 机制 4 model_error 自动重跑：`server/engine.go:67-83, 1027-1045`
+    （modelErrorRetries=2 / 退避 3s，收场后原地重跑）；
+  - 机制 5 WriteCounts：`agent/tools.go:139-161`（写回按类分解，Total==0 即
+    "探了但零写回"信号）；
+  - 机制 6 空转回合 nudge：`server/engine.go:552-619`（defaultEmptyTurnNudges=2，
+    空转回合注入续跑指令而非重发 prompt）。
+- 移植语义（`camty/storage.py`）：
+  - 新表 `worker_transcripts (item_id PK, messages, updated_ts)`；
+    `save_worker_transcript`（过滤 system——每次 run 按态势重建不存；上限
+    `WORKER_TRANSCRIPT_LIMIT=100` 条只留最近，防长意图无限膨胀；INSERT OR
+    REPLACE）/ `load_worker_transcript`（坏值返回 None）/ `delete_worker_transcript`
+    （done 即结清）；
+  - todolist 加 `blocked_reason` 列（建表 + `_migrate` 防御 ALTER）；`mark_todolist_item`
+    支持 `blocked_reason` 可选参：标 blocked/exhausted 时显式传入则覆写、未传保留
+    旧值，翻回 pending/done 清空（子类只随终态存活，重臂翻页不携带上轮原因）；
+    blocked/exhausted 均释放 intent_id；load/sync 全链带列，sync 透传（规划者
+    merge 只透传 prev 值，不得编造/清除）。
+- 移植语义（`camty/agent/engine.py`）：
+  - 机制 1：`_llm_worker` 构造 messages 时 `prior = load_worker_transcript(item_id)`，
+    非空则 `[system] + prior + ["继续执行。"]`（替代"开始执行意图"）；每个 LLM
+    回合后 + 无工具收尾后 + finally（异常路径）都 best-effort 落盘
+    `messages[1:]`；`_worker` 终态 done 时删除 transcript——重派只发生在
+    失败/exhausted 上；
+  - 机制 2：`_execute_intent/_llm_worker/_deterministic_worker` 返回值升级
+    `(ok, digest, exit_reason)`，exit_reason ∈ completed（无工具自然收尾）/
+    steps_exhausted（for 跑满未 break，含收尾轮）/ global_budget（预算早退），
+    确定性路径恒 completed，异常路径由 _worker 按 exception 分流；`_worker`
+    终态分流：ok → done，steps_exhausted → exhausted（新状态值，探了没做完 ≠
+    执行出错），其余 → blocked + 子类（verify未过 → verify_failed /
+    INFRA-FAIL → infra / 诚实报失败与无标记 → tactical）；`_rearm_blocked`
+    扩展——exhausted 与 blocked 同预算同守卫参与重臂，预算耗尽标注/死循环
+    检测同步认识 exhausted；规划者 BUG-10 守卫扩展（blocked/exhausted 都不得
+    被翻 done）；PLANNER_SYSTEM 规则 6 更新（exhausted=可接进度续派；blocked
+    按子类分流：infra 重派同方向 / exhausted 看 trace 接进度 / tactical 换
+    打法 / verify_failed 换验证角度）；
+  - 机制 3：for 跑满 `PER_INTENT_STEPS` 未 break 时追加 `SETTLEMENT_PROMPT`
+    收尾词，至多 `SETTLEMENT_TURNS=2` 轮 LLM 调用（每轮后：有 report-result
+    或无 tool_calls → break），收尾轮工具调用不计 PER_INTENT_STEPS 但计入
+    总步数与 real_calls，上报 verdict 参与判定；
+  - 机制 4：`_worker` 异常路径里 infra 异常且 `_model_error_retries[item_id] <
+    MODEL_ERROR_RETRIES(2)` 且总步数未耗尽 → 计数 +1、退避
+    `MODEL_ERROR_BACKOFF=3s`、原地重跑 `_execute_intent`（transcript 保证续作
+    不重头），不建新意图节点；计数 per item 跨重臂轮持续，与既有
+    INFRA_EXTRA_BUDGET 重臂加成共存（自动重跑优先，重臂是兜底）；
+  - 机制 5：`_worker` 前后取 `len(ledger.findings)` 差值，终态 note 追加
+    `写回 findings=+N`（delta=0 时 `写回 findings=+0（探了但零写回）`），
+    digest 先截断再拼接保证标记不被 [:200] 截掉、planner 可见；
+  - 机制 6：`_llm_worker` 循环内 resp 无 tool_calls 且 content 纯空白 → 不
+    break，注入 `EMPTY_TURN_NUDGE` 续跑指令，每意图限
+    `EMPTY_TURN_NUDGES=2` 次（局部计数器），超限按现有逻辑收场。
+- 移植语义（`camty/agent/explore.py`）：`Todolist.mark` 透传 blocked_reason；
+  `ready_items` 注释更新（依赖只有 done 满足，exhausted 与 blocked 同样不
+  满足）；`summary` 行内显示 `[blocked/子类]` 供规划者分流。
+- 新增测试（`tests/test_engine_fixes.py` 共 20 项）：
+  - TestWorkerTranscriptStorage 3（system 过滤+上限 100 / 删除与无行 None /
+    坏值防御）；
+  - TestTranscriptResume 2（(a) 诚实失败 → transcript 落盘 → 重臂二派
+    messages 含历史 + "继续执行。" + 前轮工具调用记录；(b) done 后删除）；
+  - TestIntentTrichotomy 5（(a) 12 步耗尽 → exhausted；(b) 诚实失败 →
+    blocked+tactical；(c) verify 未过 → blocked+verify_failed；(d) infra →
+    blocked+infra；(e) exhausted 项重臂续派成功）；
+  - TestSettlement 1（12 步耗尽 → 收尾词紧跟末轮工具回包注入 → 收尾轮
+    report-result(成功) → done，上报参与判定）；
+  - TestModelErrorRerun 2（首次 LLM 调用 ConnectionError → 退避 3s 原地重跑
+    → 续作成功 → done，恰好 1 个意图节点；重跑上限 2 后落 blocked+infra、
+    重臂兜底）；
+  - TestWriteCounts 2（+1 / +0（探了但零写回））；
+  - TestEmptyTurnNudge 2（空转 ×2 → nudge ×2 → 正常收尾 done；空转 ×3 →
+    超限按失败 blocked，跨派发计数重置）；
+  - TestBlockedReasonStorage 3（reason 生命周期：写入/翻页清除/无参重标保留 /
+    sync 透传 / 老库迁移）。
+- 既有测试适配（语义变化点而非破坏）：TestPeriodicSave 两个 infra 用例的
+  worker 脚本按机制 4 语义扩容（D1 内含 2 次原地重跑 = 6 个 None，后续派发
+  无重跑额度）并 mock 压缩退避 sleep；既有断言（三次派发/INFRA-FAIL 标记/
+  预算有界恰好耗尽）全部保留通过。诚实失败仍 blocked（TestBlockedRearm
+  不受影响——report-result 失败是 tactical 路径）。
+- 全量：**424 passed**（本批开工实测基线 395 + 本批 20 + 并行批次 B 在
+  test_platform.py 新增 9；既有测试无失败）；README.md / README.en.md 计数
+  同步（badge+正文 395→424，套件 28 不变）。
+
+## R7-B：LLM 池韧性移植（ARTEX llmpool/agent.provider 对照移植）
+
+- **真额度耗尽 vs 瞬时限流二分**（对齐 provider.go IsQuotaExhaustedMessage +
+  transientQuotaLimit）：insufficient_quota/402/billing/余额不足 → 立即熔断并换
+  下一候选（余额不会在退避窗口内恢复，同 provider 干等是浪费）；消息含
+  rate limit/rpm/tpm/too many requests 的是披着 quota 外衣的瞬态限速——不判
+  额度耗尽，保留 LLM_429_RETRIES 退避路径。
+- **熔断注册表**（对齐 llmpool/health.go）：冷却梯 1min/5min/30min（末档封顶）；
+  硬失败（额度耗尽/401/403/404）立即熔断，瞬态失败连续 3 次才熔断（softTripAfter=3）；
+  成功一次全清（Pass）；冷却期候选被跳过，全部冷却时仍试链头——引擎停转比多一次
+  失败更糟（pool.go order() last resort）。进程级状态（ARTEX 落 PG；Camty 单进程
+  引擎由 supervisor 重启重置，边界有意）。
+- **安全窗口语义**（对齐 task_llm.go streamEventCommitsOutput）：_post 非流式一次性
+  请求/响应，任何失败天然无部分交付——"已交付不重放"硬底线由构造直接满足。
+- 回归：TestQuotaBifurcation 3 项 + TestCircuitBreaker 6 项。
+
+## R7-C：拦截话术框架 + 目标侧失败归因（ARTEX guard 包对照移植）
+
+- **平台管控话术**（对齐 guard.go:126-141）：引擎三道门（finding 门/规则门/审批）的
+  拒绝消息统一框成"【Camty 平台管控·非目标防御】…不要试图绕过"——裸的"拒绝"在
+  渗透 agent 语境里读起来像目标 WAF，本能是绕过；明示平台边界才换路线。
+- **G5 归因**（对齐 guard.go:143-163 postToolUse Observer）：工具结果摘要按
+  WAF/captcha、403/forbidden/denied、429/rate limit 特征分类，在 tool 响应里附
+  attribution 提示（换路径/降频/提升凭据），干净结果不带噪声。
+- 回归：TestPlatformDenyFraming + TestG5Attribution 共 5 项。

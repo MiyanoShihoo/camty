@@ -15,11 +15,15 @@ BUG-09（标记验证 fail-closed）、BUG-10（规划者翻案守卫）、BUG-1
 import json
 import tempfile
 import unittest
+from unittest import mock
 
 from camty.adapters.base import RunContext, ToolAdapter, ToolResult
 from camty.agent.engine import (
     INFRA_EXTRA_BUDGET,
     MAX_RESPAWN,
+    MODEL_ERROR_BACKOFF,
+    MODEL_ERROR_RETRIES,
+    PER_INTENT_STEPS,
     UNLIMITED_BUDGET,
     Engine,
     _is_infra_error,
@@ -571,7 +575,12 @@ class TestPeriodicSave(unittest.TestCase):
         eng.close()
 
     def test_infra_failure_gets_extra_budget(self):
-        """两次 infra 死亡吃加成预算重派，第 3 次派发成功 → done（战术预算下不可能）。"""
+        """两次 infra 死亡吃加成预算重派，第 3 次派发成功 → done（战术预算下不可能）。
+
+        R7-A 机制 4 适配：D1 首次派发内 model_error 原地重跑 2 次（每次含
+        _chat_with_retry 二连死 = 6 个 None），重跑计数 per item 持续 → D2/D3
+        无重跑额度（各 2 个 None）；退避 sleep 用 mock 压缩（真实 3s 不进套件）。
+        """
         eng = make_eng(self.tmp)
         router = _InfraRouter(eng, plan_script=[
             _infra_plan("pending"),                   # 规划 1：派 D1
@@ -581,14 +590,15 @@ class TestPeriodicSave(unittest.TestCase):
             _infra_plan("pending", _INFRA_NOTE),      # 规划 5：重派 D3
             _infra_plan("done"),                      # 收尾：全 done（备用，可能不消耗）
         ], worker_script=[
-            None, None,                                # D1：_chat_with_retry 二试都死于连接重置
-            None, None,                                # D2：同样死于 infra
+            None, None, None, None, None, None,       # D1：chat 二连死 ×（原始+2 次重跑）
+            None, None,                                # D2：重跑额度耗尽，二连死即终
             _tool_call("c5"),                          # D3：真实适配器调用
             _report_call("c6", "成功", "供应商恢复后侦察完成"),
             _summary("第三次完成：供应商恢复，侦察拿到子域"),
         ])
         engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
-        self.assertTrue(engine.run())
+        with mock.patch("time.sleep"):
+            self.assertTrue(engine.run())
         items = _items(eng)
         self.assertEqual(items["T1"]["status"], "done",
                          "infra 加成预算允许第 3 次派发并成功——战术预算在第 2 次就耗尽")
@@ -605,7 +615,11 @@ class TestPeriodicSave(unittest.TestCase):
         eng.close()
 
     def test_infra_budget_bounded(self):
-        """恒 infra 死亡：恰好 MAX_RESPAWN+INFRA_EXTRA_BUDGET 次派发后永久 blocked。"""
+        """恒 infra 死亡：恰好 MAX_RESPAWN+INFRA_EXTRA_BUDGET 次派发后永久 blocked。
+
+        R7-A 机制 4 适配：D1 内含 2 次原地重跑（6 个 None），D2-D4 重跑额度
+        已耗尽（各 2 个 None）——脚本共 12 个 None 恰好耗尽。
+        """
         eng = make_eng(self.tmp)
         router = _InfraRouter(eng, plan_script=[
             _infra_plan("pending"),                   # 规划 1：派 D1
@@ -616,9 +630,10 @@ class TestPeriodicSave(unittest.TestCase):
             _infra_plan("blocked", _INFRA_NOTE),      # 规划 6：重臂（dispatches=3 < 4）
             _infra_plan("pending", _INFRA_NOTE),      # 规划 7：重派 D4（count=3 ≤ 4 放行）
             _infra_plan("blocked", _INFRA_NOTE),      # 规划 8：dispatches=4 → 预算耗尽收束
-        ], worker_script=[None] * 8)                  # 4 次派发 × _chat_with_retry 二试
+        ], worker_script=[None] * 12)                 # D1: 6（含 2 重跑）+ D2-D4: 各 2
         engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
-        self.assertFalse(engine.run())                 # 有限步收束，不得无限循环
+        with mock.patch("time.sleep"):
+            self.assertFalse(engine.run())             # 有限步收束，不得无限循环
         items = _items(eng)
         self.assertEqual(items["T1"]["status"], "blocked")
         self.assertIn("重派预算耗尽", items["T1"]["note"] or "",
@@ -869,3 +884,589 @@ class TestVerifyProbe(unittest.TestCase):
                          {"tool": "x", "args": {}, "expect": "y"},
                          "迁移后的 verify 列可写可读")
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# R7-A 批次：ARTEX 四机制移植——worker transcript 持久化 / 意图三态制 /
+# settlement 收尾轮 / model_error 自动重跑 / WriteCounts 零写回信号 / 空转 nudge
+# ---------------------------------------------------------------------------
+
+
+class _SnapshotRouter:
+    """规划/worker 脚本回放 + 取证快照（R7-A 测试共用）。
+
+    规划调用（tools=None）时快照 T1 todolist 条目（终态分流/blocked_reason 的
+    取证窗口在规划 merge 覆写之前）；worker 调用时快照完整 messages 与当时
+    的 T1 transcript（Resume 续作取证）。worker 脚本条目为 None → 抛供应商
+    连接重置（infra 路径）。
+    """
+
+    def __init__(self, eng, plan_script, worker_script, item_id="T1"):
+        self.eng = eng
+        self.plan_script = list(plan_script)
+        self.worker_script = list(worker_script)
+        self.item_id = item_id
+        self.plan_items = []     # 每次规划调用时的 T1 条目快照（merge 前）
+        self.worker_views = []   # 每次 worker 调用时的 (transcript, messages)
+
+    def chat(self, role, messages, tools=None, timeout=None):
+        if tools is None:
+            items = {i["item_id"]: i for i in Todolist(self.eng).items()}
+            self.plan_items.append(items.get(self.item_id))
+            return self.plan_script.pop(0)
+        self.worker_views.append((
+            self.eng.db.load_worker_transcript(self.item_id),
+            [dict(m) for m in messages],
+        ))
+        action = self.worker_script.pop(0)
+        if action is None:
+            raise ConnectionError("Remote end closed connection without response")
+        return action
+
+
+class TestWorkerTranscriptStorage(unittest.TestCase):
+    """R7-A 机制 1（storage 层）：transcript 落盘——过滤 system / 上限 100 / 坏值防御。"""
+
+    def setUp(self):
+        from pathlib import Path
+
+        self.db = StateDB(Path(tempfile.mkdtemp()) / "transcript.db")
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_roundtrip_filters_system_and_caps_100(self):
+        msgs = ([{"role": "system", "content": "system 每次 run 重建，不存"}]
+                + [{"role": "user", "content": "u0"}]
+                + [{"role": "assistant", "content": f"m{i}"} for i in range(150)])
+        self.db.save_worker_transcript("T1", msgs)
+        loaded = self.db.load_worker_transcript("T1")
+        self.assertEqual(len(loaded), 100, "超过上限只保留最近 100 条")
+        self.assertEqual(loaded[0], {"role": "assistant", "content": "m50"},
+                         "最旧的消息被淘汰，头部 system 与早于上限的历史不落盘")
+        self.assertNotIn("system", [m["role"] for m in loaded])
+
+    def test_delete_and_missing_return_none(self):
+        self.assertIsNone(self.db.load_worker_transcript("T9"), "无行返回 None")
+        self.db.save_worker_transcript("T9", [{"role": "user", "content": "x"}])
+        self.db.delete_worker_transcript("T9")
+        self.assertIsNone(self.db.load_worker_transcript("T9"),
+                          "done 结清后读取为 None")
+
+    def test_corrupted_value_returns_none(self):
+        self.db.conn.execute(
+            "INSERT OR REPLACE INTO worker_transcripts (item_id, messages, updated_ts) "
+            "VALUES ('T9', 'not-json', 'x')")
+        self.db.conn.commit()
+        self.assertIsNone(self.db.load_worker_transcript("T9"), "坏值返回 None")
+        self.db.conn.execute(
+            "INSERT OR REPLACE INTO worker_transcripts (item_id, messages, updated_ts) "
+            "VALUES ('T8', '{\"k\": 1}', 'x')")
+        self.db.conn.commit()
+        self.assertIsNone(self.db.load_worker_transcript("T8"),
+                          "非 list 值同样返回 None")
+
+
+class TestTranscriptResume(unittest.TestCase):
+    """R7-A 机制 1：失败 transcript 落盘 → 重臂二派 Resume + "继续执行。"；
+    done 即结清删除。ARTEX worker.go:497-516（Resume）语义。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_failure_persists_then_resumes_with_history(self):
+        """(a) worker 诚实失败 → transcript 已存 → 二派 messages 含历史 + 继续执行。"""
+        eng = make_eng(self.tmp)
+        router = _SnapshotRouter(eng, plan_script=[
+            _plan(),            # 规划 1：派 D1
+            _plan("blocked"),   # 规划 2：无 ready → 重臂 T1
+            _plan(),            # 规划 3：重派 D2
+            _plan("done"),      # 备用收束轮
+        ], worker_script=[
+            _tool_call("c1"),                      # D1 真实调用
+            _summary("尝试被拒\n[RESULT: 失败]"),   # D1 诚实失败 → blocked
+            _tool_call("c3"),                      # D2 真实调用（续作）
+            _report_call("c4", "成功", "重派后完成"),
+            _summary("第二次完成"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        # D1 开局：无历史，开场白为"开始执行意图"
+        t0, m0 = router.worker_views[0]
+        self.assertIsNone(t0)
+        self.assertTrue(m0[-1]["content"].startswith("开始执行意图"))
+        # D2 开局（worker_views[2]）：transcript 已落盘（D1 失败即存），
+        # 引擎注入的本轮开场 user 消息 =="继续执行。"，且历史含前轮工具调用记录
+        prior, m2 = router.worker_views[2]
+        self.assertIsNotNone(prior, "失败后 transcript 必须已落盘（重臂前可见）")
+        self.assertEqual(m2[-1], {"role": "user", "content": "继续执行。"},
+                         "Resume 的开场 user 消息必须是'继续执行。'（替代开始执行意图）")
+        self.assertTrue(any(m["role"] == "assistant" and m.get("tool_calls")
+                            for m in m2),
+                        "续作 messages 必须携带前轮工具调用记录")
+        self.assertTrue(any(m["role"] == "tool" for m in m2),
+                        "前轮工具结果必须在历史中")
+        self.assertGreater(len(prior), 0)
+        eng.close()
+
+    def test_done_settles_transcript(self):
+        """(b) done 后 transcript 删除——成功即结清，重派只发生在失败/exhausted 上。"""
+        eng = make_eng(self.tmp)
+        router = _SnapshotRouter(eng, plan_script=[
+            _plan(),
+            _plan("done"),
+        ], worker_script=[
+            _tool_call("c1"),
+            _report_call("c2", "成功", "侦察完成"),
+            _summary("完成"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        self.assertIsNone(eng.db.load_worker_transcript("T1"),
+                          "done 的意图 transcript 必须删除")
+        eng.close()
+
+
+class TestIntentTrichotomy(unittest.TestCase):
+    """R7-A 机制 2：终态三态制 done/exhausted/blocked + blocked_reason 子类。
+
+    ARTEX engine.go:1130-1153：撞步数 ≠ 完成。steps 耗尽 → exhausted（探了
+    没做完，可接进度续派）；blocked 带子类（infra/verify_failed/tactical）。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    @staticmethod
+    def _exhaust_script():
+        """12 步工具调用耗尽 + 收尾轮上报失败（D1）；重派后成功（D2）。"""
+        plan_script = [
+            _plan(),               # 规划 1：派 D1
+            _plan("exhausted"),    # 规划 2：回显 exhausted → 重臂
+            _plan(),               # 规划 3：重派 D2
+            _plan("done"),         # 收束
+        ]
+        worker_script = (
+            [_tool_call(f"c{i}") for i in range(PER_INTENT_STEPS)]  # 步数耗尽
+            + [_report_call("r1", "失败", "预算内未完成")]            # 收尾轮上报
+            + [_tool_call("d1"),                                    # D2 续作
+               _report_call("d2", "成功", "接进度完成"),
+               _summary("第二次完成")])
+        return plan_script, worker_script
+
+    def test_steps_exhausted_marks_exhausted(self):
+        """(a) 12 步耗尽未自然收尾 → exhausted（不是 blocked）。"""
+        eng = make_eng(self.tmp)
+        plan_script, worker_script = self._exhaust_script()
+        router = _SnapshotRouter(eng, plan_script, worker_script)
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        d1_item = router.plan_items[1]  # D1 结束后的规划快照（merge 覆写前）
+        self.assertEqual(d1_item["status"], "exhausted",
+                         "步数耗尽未收尾是 exhausted——探了没做完 ≠ 执行出错")
+        intents = _intents(eng)
+        self.assertEqual(intents[0]["status"], "exhausted",
+                         "意图节点同步落 exhausted 终态")
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "done", "重派成功后终态 done")
+        eng.close()
+
+    def test_exhausted_item_rearms(self):
+        """(e) exhausted 项与 blocked 同预算同守卫参与重臂（ARTEX ReopenIntent）。"""
+        eng = make_eng(self.tmp)
+        plan_script, worker_script = self._exhaust_script()
+        router = _SnapshotRouter(eng, plan_script, worker_script)
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        self.assertEqual(engine._spawn_counts.get("T1"), 2,
+                         "exhausted 项应被重臂并再次派发")
+        intents = _intents(eng)
+        self.assertEqual(len(intents), 2, "恰好两次派发：exhausted 一次 + 续派成功一次")
+        self.assertEqual(intents[1]["status"], "done")
+        eng.close()
+
+    def test_honest_failure_is_blocked_tactical(self):
+        """(b) 诚实报失败 → blocked + blocked_reason=tactical（db 直查）。"""
+        eng = make_eng(self.tmp)
+        router = _SnapshotRouter(eng, plan_script=[
+            _plan(),
+            _plan("blocked"),
+            _plan(),
+            _plan("blocked"),   # 重派预算耗尽 → 收束
+        ], worker_script=[
+            _tool_call("c1"),
+            _summary("尝试被拒\n[RESULT: 失败]"),
+            _tool_call("c2"),
+            _summary("重派仍被拒\n[RESULT: 失败]"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertFalse(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "blocked",
+                         "诚实失败的既有断言保持：仍是 blocked")
+        self.assertEqual(items["T1"]["blocked_reason"], "tactical")
+        eng.close()
+
+    def test_verify_fail_is_blocked_verify_failed(self):
+        """(c) 上报成功但探针未过 → blocked + blocked_reason=verify_failed。"""
+        eng = make_eng(self.tmp)
+        probe = _ProbeAdapter(summary="probe ok: 未观察到管理访问证据", data={})
+        Todolist(eng).replace([{
+            "item_id": "T1", "title": "提权取得管理访问", "depends_on": [],
+            "status": "pending",
+            "verify": {"tool": "mock-probe", "args": {"url": "/my-account"},
+                       "expect": "ADMIN_ACCESS"}}])
+        plan_keep_note = {"content": json.dumps({
+            "todolist": [{"item_id": "T1", "title": "提权取得管理访问",
+                          "depends_on": [], "status": "blocked"}], "spawn": []}),
+            "tool_calls": []}
+        router = _SnapshotRouter(eng, plan_script=[
+            _plan(),              # 规划 1：派 D1
+            _plan("blocked"),     # 规划 2：重臂
+            _plan(),              # 规划 3：重派 D2
+            plan_keep_note,       # 规划 4：预算耗尽收束
+        ], worker_script=[
+            _tool_call("c1"),
+            _report_call("c2", "成功", "提权成功取得管理访问"),
+            _summary("叙事成功"),
+            _tool_call("c4"),
+            _report_call("c5", "成功", "再次提权成功"),
+            _summary("D2 同样叙事成功"),
+        ])
+        engine = Engine(eng, router=router,
+                        registry={**build_registry(), "mock-probe": probe},
+                        n_workers=2)
+        self.assertFalse(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "blocked")
+        self.assertEqual(items["T1"]["blocked_reason"], "verify_failed",
+                         "探针未过的 blocked 必须带 verify_failed 子类")
+        eng.close()
+
+    def test_infra_exception_is_blocked_infra(self):
+        """(d) infra 异常 → blocked + blocked_reason=infra（重跑额度耗尽后落态）。"""
+        eng = make_eng(self.tmp)
+        router = _SnapshotRouter(eng, plan_script=[
+            _infra_plan("pending"),
+            _infra_plan("blocked", _INFRA_NOTE),   # D1 落态后快照取证
+            _infra_plan("pending", _INFRA_NOTE),
+            _infra_plan("done"),
+        ], worker_script=[
+            None, None, None, None, None, None,   # D1：原始 + 2 次 model_error 重跑
+            _tool_call("c1"),                      # D2：重臂后成功
+            _report_call("c2", "成功", "供应商恢复"),
+            _summary("完成"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        with mock.patch("time.sleep"):
+            self.assertTrue(engine.run())
+        d1_item = router.plan_items[1]
+        self.assertEqual(d1_item["status"], "blocked")
+        self.assertEqual(d1_item["blocked_reason"], "infra",
+                         "LLM 供应商/网络异常的 blocked 必须带 infra 子类")
+        self.assertIn("INFRA-FAIL", d1_item["note"] or "")
+        eng.close()
+
+
+class TestSettlement(unittest.TestCase):
+    """R7-A 机制 3：settlement 收尾轮（ARTEX wrapup.go:94-100）——步数耗尽
+    注入收尾词强制写回，收尾轮的 report-result 上报参与判定。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_settlement_report_makes_done(self):
+        """12 步耗尽 → 收尾轮上报成功 → 终态 done（撞步数 ≠ 必失败）。"""
+        eng = make_eng(self.tmp)
+        router = MockRouter([
+            _plan(),
+            *[_tool_call(f"c{i}") for i in range(PER_INTENT_STEPS)],  # 步数耗尽
+            _report_call("r1", "成功", "收尾轮把已识别结论上报"),      # 收尾轮 1
+            _plan("done"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "done",
+                         "收尾轮的 report-result 上报参与判定")
+        reports = [a for a in eng.db.load_activity() if a["tool"] == "report-result"]
+        self.assertEqual(len(reports), 1, "收尾轮的上报落一条过程记录")
+        # 收尾词注入取证：MockRouter 记录的是同一 list 的活引用（worker 循环
+        # 原地 append），按对象去重后取最长快照定位收尾提示的位置
+        unique_lists = []
+        seen = set()
+        for r, msgs in router.calls:
+            if id(msgs) not in seen:
+                seen.add(id(msgs))
+                unique_lists.append(msgs)
+        worker_msgs = max(unique_lists, key=len)
+        idx = next((i for i, m in enumerate(worker_msgs)
+                    if str(m.get("content", "")).startswith("【预算收尾】")), None)
+        self.assertIsNotNone(idx, "步数耗尽后必须注入收尾词")
+        self.assertEqual(worker_msgs[idx]["role"], "user")
+        self.assertIn("report-result", worker_msgs[idx]["content"])
+        # 收尾词紧跟第 12 轮工具回合之后（12 个 assistant 回合全为工具调用），
+        # 其后才是收尾轮的上报回包
+        assistants_before = sum(1 for m in worker_msgs[:idx]
+                                if m.get("role") == "assistant")
+        self.assertEqual(assistants_before, PER_INTENT_STEPS,
+                         "收尾词在 12 轮工具回合耗尽后注入（未自然收尾才收尾）")
+        self.assertEqual(worker_msgs[idx - 1]["role"], "tool",
+                         "收尾词前一条是末轮工具回包")
+        eng.close()
+
+
+class TestModelErrorRerun(unittest.TestCase):
+    """R7-A 机制 4：model_error ≠ 任务失败——infra 异常原地重跑（ARTEX
+    engine.go:1027-1045），transcript 保证续作不重头，重跑不建新意图节点。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_infra_error_reruns_in_place(self):
+        eng = make_eng(self.tmp)
+        router = _SnapshotRouter(eng, plan_script=[
+            _plan(),
+            _plan("done"),
+        ], worker_script=[
+            None, None,                 # 首次执行：_chat_with_retry 二连死
+            _tool_call("c1"),            # 原地重跑：transcript 续作
+            _report_call("c2", "成功", "重跑后完成"),
+            _summary("完成"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        with mock.patch("time.sleep") as sleep_mock:
+            self.assertTrue(engine.run())
+        sleep_mock.assert_called_with(MODEL_ERROR_BACKOFF)
+        # 自动重跑不建新意图节点：同一意图恰好一个节点、一次派发
+        intents = _intents(eng)
+        self.assertEqual(len(intents), 1, "重跑是原地续作，不得建新意图节点")
+        self.assertEqual(intents[0]["status"], "done")
+        self.assertEqual(engine._model_error_retries.get("T1"), 1)
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "done")
+        # 重跑从 transcript 续作：重跑首轮的引擎注入消息是"继续执行。"
+        _, rerun_messages = router.worker_views[2]
+        self.assertEqual(rerun_messages[-1], {"role": "user", "content": "继续执行。"})
+        self.assertFalse(router.worker_script, "worker 脚本恰好耗尽")
+        eng.close()
+
+    def test_rerun_budget_bounded_at_two(self):
+        """重跑上限 2：第三次 infra 异常直接落 blocked+infra，不再原地重试。"""
+        eng = make_eng(self.tmp)
+        router = _SnapshotRouter(eng, plan_script=[
+            _infra_plan("pending"),
+            _infra_plan("blocked", _INFRA_NOTE),
+            _infra_plan("done"),
+        ], worker_script=[
+            None, None, None, None, None, None,   # 原始 + 2 次重跑，各二连死
+            _tool_call("c1"),                      # 重臂重派后成功
+            _report_call("c2", "成功", "供应商恢复"),
+            _summary("完成"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        with mock.patch("time.sleep") as sleep_mock:
+            self.assertTrue(engine.run())
+        self.assertEqual(sleep_mock.call_count, MODEL_ERROR_RETRIES,
+                         "恰好原地重跑 MODEL_ERROR_RETRIES 次")
+        self.assertEqual(engine._model_error_retries.get("T1"), MODEL_ERROR_RETRIES)
+        intents = _intents(eng)
+        self.assertEqual(len(intents), 2,
+                         "重臂后的重派是新节点：原地重跑后重臂兜底各算一次")
+        self.assertEqual(intents[0]["status"], "blocked")
+        self.assertEqual(intents[1]["status"], "done")
+        eng.close()
+
+
+class TestWriteCounts(unittest.TestCase):
+    """R7-A 机制 5：WriteCounts 写回信号（ARTEX tools.go:139-161）——
+    差值进终态 note，零写回对规划者可见。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_positive_write_count_in_note(self):
+        eng = make_eng(self.tmp)
+        router = MockRouter([
+            _plan(),
+            _tool_call(cid="c1", name="mock-findings"),   # 产出 1 条 finding
+            _report_call("c2", "成功", "产出 1 条 verified finding"),
+            _summary("完成"),
+            _plan("done"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        items = _items(eng)
+        self.assertIn("写回 findings=+1", items["T1"]["note"] or "",
+                      "产出 1 条 finding → note 带 findings=+1")
+        eng.close()
+
+    def test_zero_write_count_in_note(self):
+        eng = make_eng(self.tmp)
+        router = MockRouter([
+            _plan(),
+            _tool_call(cid="c1", name="mock-subfinder"),  # 侦察，零 finding
+            _report_call("c2", "成功", "确认无注册入口"),
+            _summary("完成"),
+            _plan("done"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        items = _items(eng)
+        self.assertIn("写回 findings=+0（探了但零写回）", items["T1"]["note"] or "",
+                      "零写回必须在 note 里显式标注（探了但零写回）")
+        eng.close()
+
+
+class TestEmptyTurnNudge(unittest.TestCase):
+    """R7-A 机制 6：空转回合 nudge（ARTEX engine.go:552-619）——无正文无
+    工具的回合注入续跑指令，每意图限 2 次，超限按失败收场。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    @staticmethod
+    def _nudge_count(eng):
+        """统计注入的 nudge 次数（以 activity 里"空转回合"trace 为权威——
+        续作 transcript 会把上一轮的 nudge 消息带进历史，按消息计数会重复）。"""
+        return sum(1 for a in eng.db.load_activity()
+                   if str(a["result_digest"]).startswith("空转回合"))
+
+    def test_nudged_then_completes(self):
+        """首两回空响应 → nudge ×2 → 正常收尾 → done。"""
+        eng = make_eng(self.tmp)
+        router = MockRouter([
+            _plan(),
+            {"content": "", "tool_calls": []},   # 空转 1 → nudge
+            {"content": "", "tool_calls": []},   # 空转 2 → nudge（上限）
+            _tool_call("c1"),                    # nudge 后动手
+            _report_call("c2", "成功", "侦察完成"),
+            _summary("完成"),
+            _plan("done"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertTrue(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "done",
+                         "空转被 nudge 拉回后正常完成的意图应记 done")
+        self.assertEqual(self._nudge_count(eng), 2,
+                         "恰好注入 2 次 nudge（每意图上限）")
+        eng.close()
+
+    def test_over_limit_breaks_as_failure(self):
+        """连续 3 次空响应 → 超限 break → 按失败处理（blocked）。"""
+        eng = make_eng(self.tmp)
+        router = MockRouter([
+            _plan(),
+            {"content": "", "tool_calls": []},   # nudge 1
+            {"content": "", "tool_calls": []},   # nudge 2
+            {"content": "", "tool_calls": []},   # 超限 → break → 失败
+            _plan("blocked"),                    # 重臂
+            _plan(),                             # 重派 D2
+            {"content": "", "tool_calls": []},   # D2 空转 1
+            {"content": "", "tool_calls": []},   # D2 空转 2
+            {"content": "", "tool_calls": []},   # D2 超限 break
+            _plan("blocked"),                    # 预算耗尽收束
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        self.assertFalse(engine.run())
+        items = _items(eng)
+        self.assertEqual(items["T1"]["status"], "blocked",
+                         "超限空转按失败处理 → blocked")
+        self.assertEqual(items["T1"]["blocked_reason"], "tactical")
+        self.assertEqual(self._nudge_count(eng), 4,
+                         "每意图执行限 2 次：D1/D2 各 2 次，跨派发计数重置")
+        eng.close()
+
+
+class TestBlockedReasonStorage(unittest.TestCase):
+    """R7-A 机制 2（storage 层）：blocked_reason 列生命周期与老库迁移。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_reason_lifecycle(self):
+        """写入 → pending 翻页清除 → 无参重标保留（预算耗尽标注不抹子类）。"""
+        eng = make_eng(self.tmp)
+        todo = Todolist(eng)
+        todo.replace([{"item_id": "T1", "title": "t", "depends_on": [],
+                       "status": "pending"}])
+        todo.mark("T1", "blocked", note="失败", blocked_reason="tactical")
+        item = todo.items()[0]
+        self.assertEqual(item["blocked_reason"], "tactical")
+        todo.mark("T1", "pending", note="重臂翻页")
+        self.assertIsNone(todo.items()[0]["blocked_reason"],
+                          "翻回 pending 必须清空 reason（不携带上一轮失败原因）")
+        todo.mark("T1", "done", note="完成")
+        self.assertIsNone(todo.items()[0]["blocked_reason"])
+        todo.mark("T1", "blocked", note="再失败", blocked_reason="infra")
+        todo.mark("T1", "blocked", note="重派预算耗尽")
+        self.assertEqual(todo.items()[0]["blocked_reason"], "infra",
+                         "不带 reason 的重标（预算耗尽标注）保留既有子类")
+        self.assertIn("重派预算耗尽", todo.items()[0]["note"])
+        eng.close()
+
+    def test_sync_preserves_reason(self):
+        """sync（规划 merge 全表重写）透传 blocked_reason——子类跨规划轮存活。"""
+        eng = make_eng(self.tmp)
+        todo = Todolist(eng)
+        todo.replace([{"item_id": "T1", "title": "t", "depends_on": [],
+                       "status": "pending"}])
+        todo.mark("T1", "blocked", note="x", blocked_reason="verify_failed")
+        items = todo.items()
+        self.assertEqual(items[0]["blocked_reason"], "verify_failed")
+        todo.replace([{**items[0], "note": "merge 后"}])  # 模拟 merge 透传
+        self.assertEqual(todo.items()[0]["blocked_reason"], "verify_failed")
+        eng.close()
+
+    def test_old_db_migrates_blocked_reason(self):
+        """老库防御迁移：无 blocked_reason 列的既有 state.db 重开 → ALTER 补列可用。"""
+        import sqlite3
+        from pathlib import Path
+
+        db_path = Path(self.tmp) / "old.db"
+        conn = sqlite3.connect(db_path)
+        conn.executescript(
+            "CREATE TABLE todolist ("
+            "item_id TEXT PRIMARY KEY, title TEXT NOT NULL, depends_on TEXT, "
+            "status TEXT NOT NULL DEFAULT 'pending', intent_id TEXT, note TEXT, "
+            "verify TEXT)")
+        conn.execute(
+            "INSERT INTO todolist VALUES ('T1', 't', '[]', 'pending', NULL, 'n', NULL)")
+        conn.commit()
+        conn.close()
+        db = StateDB(db_path)
+        self.assertIsNone(db.load_todolist()[0]["blocked_reason"],
+                          "老库行迁移后 blocked_reason 读为 NULL")
+        db.mark_todolist_item("T1", "blocked", note="x", blocked_reason="infra")
+        self.assertEqual(db.load_todolist()[0]["blocked_reason"], "infra",
+                         "迁移后的 blocked_reason 列可写可读")
+        db.close()
+
+
+class TestPlatformDenyFraming(unittest.TestCase):
+    """R7-C 拦截话术框架（ARTEX guard.go:126-141）：平台管控话术防 WAF 误读。"""
+
+    def test_platform_deny_contains_framing(self):
+        out = Engine._platform_deny("规则门拒绝: 删除类接口")
+        self.assertIn("平台管控", out)
+        self.assertIn("非目标防御", out)
+        self.assertIn("不要试图绕过", out, "必须明示不绕过——防 agent 把平台拦截当目标 WAF 硬闯")
+        self.assertIn("规则门拒绝", out, "原始原因保留")
+
+
+class TestG5Attribution(unittest.TestCase):
+    """R7-C 目标侧失败归因（ARTEX guard.go:143-163）：拦截类失败给换路提示。"""
+
+    def test_waf_classified(self):
+        out = Engine._g5_attribution("HTTP 403 with Cloudflare WAF challenge")
+        self.assertIn("WAF", out["attribution"])
+        self.assertIn("换路径", out["attribution"])
+
+    def test_rate_limit_classified(self):
+        out = Engine._g5_attribution("429 Too Many Requests")
+        self.assertIn("限流", out["attribution"])
+
+    def test_clean_result_no_attribution(self):
+        self.assertEqual(Engine._g5_attribution("200 OK normal page"), {},
+                         "干净结果不带归因，避免噪声")

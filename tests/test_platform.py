@@ -396,5 +396,247 @@ class TestLLMThrottle(unittest.TestCase):
         self.assertEqual(len(calls), 1, "非 429 错误不进退避重试（走池退避原语义）")
 
 
+# ---------------------------------------------------------------------------
+# LLM 池韧性（R7 批次 B，对齐 ARTEX llmpool）：真额度耗尽 vs 瞬时限流 二分 +
+# 熔断注册表（硬失败立即熔断 / 瞬态 3 连击熔断 / 成功全清 / 全熔断回退链头）
+# ---------------------------------------------------------------------------
+
+def make_pool_router(names=("main", "backup")):
+    """多候选 router：候选按 names 顺序注册（第一个为链头），_post 由用例打 mock。"""
+    import camty.llm.router as rt
+
+    with mock.patch.object(rt, "DEFAULT_LLM_MIN_INTERVAL", 0.05), \
+         tempfile.TemporaryDirectory() as tmp:
+        router = rt.LLMRouter(vault_path=Path(tmp) / "none.json")
+    for name in names:
+        router.providers[name] = rt.ProviderConfig(
+            name, "openai", f"https://{name}.example/v1", f"sk-{name}", {"decide": name})
+    return router
+
+
+class TestQuotaBifurcation(unittest.TestCase):
+    """真额度耗尽（立即换候选）vs 瞬时限流（同 provider 退避重试）二分。"""
+
+    OK = {"choices": [{"message": {"content": "ok"}}], "usage": {}}
+    QUOTA_MSG = "HTTP 429: insufficient_quota, billing balance is zero"
+    RATE_MSG = "HTTP 429: rate limit exceeded (rpm)"
+
+    def test_quota_exhausted_switches_immediately(self):
+        import time as _t
+
+        import camty.llm.router as rt
+
+        router = make_pool_router()
+        calls = {"main": 0, "backup": 0}
+
+        def fake_post(url, *args, **kwargs):
+            if "main.example" in url:
+                calls["main"] += 1
+                raise rt.LLMError(self.QUOTA_MSG)
+            calls["backup"] += 1
+            return dict(self.OK)
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=fake_post), \
+             mock.patch.object(rt, "LLM_429_BACKOFF", 20.0):
+            t0 = _t.monotonic()
+            out = router.chat("decide", [{"role": "user", "content": "a"}])
+        self.assertEqual(out["content"], "ok")
+        self.assertEqual(calls["main"], 1, "真额度耗尽不做同 provider 退避重试（立即换候选）")
+        self.assertEqual(calls["backup"], 1)
+        self.assertLess(_t.monotonic() - t0, 5.0, "无 20s 退避干等（BACKOFF=20 未被睡）")
+
+    def test_transient_rate_limit_keeps_backoff(self):
+        import camty.llm.router as rt
+
+        router = make_pool_router(("main",))
+        calls = []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) <= 2:
+                raise rt.LLMError(self.RATE_MSG)
+            return dict(self.OK)
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=flaky), \
+             mock.patch.object(rt, "LLM_429_BACKOFF", 0.05), \
+             mock.patch.object(rt, "LLM_429_RETRIES", 2):
+            out = router.chat("decide", [{"role": "user", "content": "a"}])
+        self.assertEqual(out["content"], "ok")
+        self.assertEqual(len(calls), 3, "瞬时限流仍走同 provider 退避重试（现有语义回归）")
+
+    def test_quota_classifier(self):
+        import camty.llm.router as rt
+
+        for msg in (self.QUOTA_MSG, "HTTP 402: payment required",
+                    "您的账户余额不足，请充值", "额度已用完，请联系管理员"):
+            self.assertTrue(rt._is_quota_exhausted(msg), f"应为真额度耗尽: {msg}")
+        # 披着 quota 外衣的瞬时限速（含 rate limit/rpm/tpm 措辞）→ 不算额度耗尽
+        for msg in (self.RATE_MSG, "HTTP 429: too many requests",
+                    "HTTP 402: billing hard limit reached, but rate limit active (rpm)",
+                    "HTTP 500: internal error", "HTTP 401: unauthorized"):
+            self.assertFalse(rt._is_quota_exhausted(msg), f"不应判为额度耗尽: {msg}")
+
+
+class TestCircuitBreaker(unittest.TestCase):
+    """熔断注册表：硬失败立即熔断、瞬态 3 连击熔断、成功全清、全熔断回退链头。"""
+
+    OK = {"choices": [{"message": {"content": "ok"}}], "usage": {}}
+    QUOTA_MSG = "HTTP 402: insufficient_quota, billing balance is zero"
+    RATE_MSG = "HTTP 429: rate limit exceeded"
+
+    def test_hard_failure_trips_and_is_skipped(self):
+        import time as _t
+
+        import camty.llm.router as rt
+
+        router = make_pool_router()
+        calls = {"main": 0, "backup": 0}
+
+        def fake_post(url, *args, **kwargs):
+            if "main.example" in url:
+                calls["main"] += 1
+                raise rt.LLMError(self.QUOTA_MSG)
+            calls["backup"] += 1
+            return dict(self.OK)
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=fake_post):
+            out = router.chat("decide", [{"role": "user", "content": "a"}])
+            self.assertEqual(out["content"], "ok")
+            self.assertGreater(router._breaker["main"]["open_until"], _t.monotonic(),
+                               "硬失败（额度耗尽）应立即熔断")
+            out2 = router.chat("decide", [{"role": "user", "content": "b"}])
+            self.assertEqual(out2["content"], "ok")
+        self.assertEqual(calls["main"], 1, "冷却期内主候选被跳过（不再增长）")
+        self.assertEqual(calls["backup"], 2)
+
+    def test_transient_needs_three_consecutive(self):
+        import time as _t
+
+        import camty.llm.router as rt
+
+        router = make_pool_router(("main",))
+        calls = []
+
+        def always_limited(*args, **kwargs):
+            calls.append(1)
+            raise rt.LLMError(self.RATE_MSG)
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=always_limited), \
+             mock.patch.object(rt, "LLM_429_BACKOFF", 0.01), \
+             mock.patch.object(rt, "LLM_429_RETRIES", 2):
+            with self.assertRaises(rt.LLMError):
+                router.chat("decide", [{"role": "user", "content": "a"}])
+        self.assertEqual(len(calls), 3, "首发 + 2 次退避重试 = 3 次瞬态失败")
+        state = router._breaker["main"]
+        self.assertEqual(state["trips"], 1, "瞬态连续 3 次才熔断（前 2 次不 trip）")
+        self.assertEqual(state["fails"], 0, "熔断时 fails 清零")
+        self.assertGreater(state["open_until"], _t.monotonic(), "第 3 次失败后进入冷却")
+
+        # 再来一次 chat：main 冷却中被跳过，直接用次候选（open 生效）
+        router.providers["backup"] = rt.ProviderConfig(
+            "backup", "openai", "https://backup.example/v1", "sk-b", {"decide": "b"})
+        seen = []
+
+        def ok_post(url, *args, **kwargs):
+            seen.append(url)
+            return dict(self.OK)
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=ok_post):
+            out = router.chat("decide", [{"role": "user", "content": "b"}])
+        self.assertEqual(out["content"], "ok")
+        self.assertEqual(len(seen), 1)
+        self.assertIn("backup.example", seen[0], "熔断打开的 main 被跳过")
+
+    def test_success_clears_breaker(self):
+        import time as _t
+
+        import camty.llm.router as rt
+
+        router = make_pool_router()
+        calls = {"main": 0, "backup": 0}
+        mode = {"fail": True}
+
+        def fake_post(url, *args, **kwargs):
+            name = "main" if "main.example" in url else "backup"
+            calls[name] += 1
+            if mode["fail"]:
+                raise rt.LLMError(self.QUOTA_MSG)
+            return dict(self.OK)
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=fake_post):
+            with self.assertRaises(rt.LLMError):
+                router.chat("decide", [{"role": "user", "content": "a"}])  # 双双熔断
+            mode["fail"] = False
+            out = router.chat("decide", [{"role": "user", "content": "b"}])  # 回退链头 → 成功
+            self.assertEqual(out["content"], "ok")
+            self.assertNotIn("main", router._breaker, "成功一次 → 状态全清")
+            self.assertGreater(router._breaker["backup"]["open_until"], _t.monotonic(),
+                               "未成功的 backup 仍在冷却")
+            out2 = router.chat("decide", [{"role": "user", "content": "c"}])
+            self.assertEqual(out2["content"], "ok")
+        self.assertEqual(calls["main"], 3, "恢复成功后 main 可再被选中（1 失败 + 2 成功）")
+        self.assertEqual(calls["backup"], 1, "冷却中的 backup 被跳过")
+
+    def test_all_open_falls_back_to_head(self):
+        import camty.llm.router as rt
+
+        router = make_pool_router()
+        calls = {"main": 0, "backup": 0}
+        mode = {"fail": True}
+
+        def fake_post(url, *args, **kwargs):
+            name = "main" if "main.example" in url else "backup"
+            calls[name] += 1
+            if mode["fail"]:
+                raise rt.LLMError(self.QUOTA_MSG)
+            return dict(self.OK)
+
+        with mock.patch.object(rt.LLMRouter, "_post", side_effect=fake_post):
+            with self.assertRaises(rt.LLMError):
+                router.chat("decide", [{"role": "user", "content": "a"}])  # 两候选都熔断
+            mode["fail"] = False
+            out = router.chat("decide", [{"role": "user", "content": "b"}])
+            self.assertEqual(out["content"], "ok")
+        self.assertEqual(calls["main"], 2, "全部熔断仍试原链头（stalling is worse）")
+        self.assertEqual(calls["backup"], 1, "回退只试链头，不动第二候选")
+
+    def test_breaker_ladder_climbs(self):
+        import time as _t
+
+        import camty.llm.router as rt
+
+        router = make_pool_router(("main",))
+        with mock.patch.object(rt, "_BREAKER_LADDER", (10.0, 20.0, 30.0)):
+            for rung in (10.0, 20.0, 30.0, 30.0):  # 第 4 次命中末档封顶
+                router._trip_breaker("main", "HTTP 401: unauthorized", hard=True)
+                self.assertAlmostEqual(
+                    router._breaker["main"]["open_until"] - _t.monotonic(),
+                    rung, delta=2.0, msg="冷却梯按 trips 爬升，末档封顶")
+
+    def test_bare_instance_and_empty_candidates(self):
+        import time as _t
+
+        import camty.llm.router as rt
+
+        empty = rt.LLMRouter.__new__(rt.LLMRouter)
+        empty.providers = {}
+        with self.assertRaises(rt.LLMError):
+            empty.chat("decide", [])  # 空候选路径不触碰任何惰性状态
+
+        with tempfile.TemporaryDirectory() as tmp:
+            router = rt.LLMRouter.__new__(rt.LLMRouter)
+            router.vault_path = Path(tmp) / "none.json"
+            router.usage = rt.UsageLog(Path(tmp) / "usage.jsonl")
+            router.providers = {"bare": rt.ProviderConfig(
+                "bare", "openai", "https://bare.example/v1", "sk-x", {"decide": "m"})}
+            with mock.patch.object(rt, "DEFAULT_LLM_MIN_INTERVAL", 0.05), \
+                 mock.patch.object(rt.LLMRouter, "_post", return_value=dict(self.OK)):
+                out = router.chat("decide", [{"role": "user", "content": "a"}])
+            self.assertEqual(out["content"], "ok", "__new__ 裸构造经惰性初始化可正常调用")
+            router._trip_breaker("bare", "HTTP 403: forbidden", hard=True)
+            self.assertGreater(router._breaker_open_until("bare"), _t.monotonic(),
+                               "熔断注册表同样惰性可用")
+
+
 if __name__ == "__main__":
     unittest.main()

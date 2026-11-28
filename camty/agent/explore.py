@@ -135,13 +135,21 @@ class Todolist:
     def items(self) -> list[dict]:
         return self.db.load_todolist()
 
-    def mark(self, item_id: str, status: str, note: str = "") -> None:
+    def mark(self, item_id: str, status: str, note: str = "",
+             blocked_reason: str | None = None) -> None:
         # 并发安全：引擎多 worker 会并发 mark 不同项——RMW（load→改→全表重插）
         # 会让后提交者覆盖前者的状态更新，必须走单条原子 UPDATE。
-        self.db.mark_todolist_item(item_id, status, note)
+        # blocked_reason（R7-A 机制 2）：blocked 子类 infra/verify_failed/tactical，
+        # 由引擎终态分流写入；语义细节见 StateDB.mark_todolist_item。
+        self.db.mark_todolist_item(item_id, status, note, blocked_reason=blocked_reason)
 
     def ready_items(self) -> list[dict]:
-        """前置已完成的 pending 项。F- 开头为台账事实（非任务）——视为已满足。"""
+        """前置已完成的 pending 项。F- 开头为台账事实（非任务）——视为已满足。
+
+        依赖只有 done 满足：blocked/exhausted 同样不满足依赖（R7-A 机制 2——
+        ARTEX 终态分流：exhausted 撞预算≠完成，探了没做完的步骤照样挡住下游，
+        下游不得越过未完成的前置推进）。
+        """
         items = self.items()
         done = {i["item_id"] for i in items if i["status"] == "done"}
         def satisfied(d: str) -> bool:
@@ -158,7 +166,11 @@ class Todolist:
         if not items:
             return "（todolist 空）"
         return "\n".join(
-            f"{i['item_id']} [{i['status']}] {i['title']}"
+            # blocked 子类内联（R7-A 机制 2）：规划者按 infra/verify_failed/tactical
+            # 分流重派方向，子类必须在 summary 里可见
+            f"{i['item_id']} [{i['status']}"
+            + (f"/{i['blocked_reason']}" if i.get("blocked_reason") else "") + "]"
+            + f" {i['title']}"
             + (f"（前置 {','.join(i['depends_on'])}）" if i.get("depends_on") else "")
             # BUG-12：note 片段随行暴露——规划者需要看见失败原因与"重派预算耗尽"标记
             + (f" | {(i.get('note') or '')[:60]}" if i.get("note") else "")

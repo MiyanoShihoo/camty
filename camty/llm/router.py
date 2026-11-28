@@ -37,10 +37,52 @@ LLM_429_BACKOFF = float(os.environ.get("CAMTY_LLM_429_BACKOFF", "20.0"))
 LLM_429_RETRIES = int(os.environ.get("CAMTY_LLM_429_RETRIES", "2"))
 MAX_LLM_INTERVAL = 30.0
 
+# 熔断冷却梯（对齐 ARTEX llmpool/health.go backoff）：第 1 次熔断冷却 1 分钟、
+# 第 2 次 5 分钟、之后每次 30 分钟（最后一档封顶）。
+_BREAKER_LADDER = (60.0, 300.0, 1800.0)
+# 瞬态失败（429/限流/网络断连）连续 N 次才熔断（health.go softTripAfter=3）；
+# 硬失败（额度耗尽/401/403/404）不受此阈值约束，第一次就熔断。
+_BREAKER_SOFT_TRIPS = 3
+
 
 def _is_rate_limit_error(message: str) -> bool:
     low = message.lower()
     return ("429" in low or "rate limit" in low or "too many requests" in low)
+
+
+def _is_quota_exhausted(message: str) -> bool:
+    """真额度耗尽 vs 瞬时限流 二分（对齐 ARTEX agent/provider.go IsQuotaExhaustedMessage）。
+
+    只认真额度耗尽类信号（余额/计费/402）；消息里出现 "rate limit"/"rpm"/"tpm"/
+    "too many requests" 的是披着 quota 外衣的瞬时限速（ARTEX transientQuotaLimit——
+    很多上游把普通限速描述成 quota exceeded），随时间自行恢复、值得在原
+    provider 上退避等待，一律不判为额度耗尽。
+    """
+    low = message.lower()
+    if any(word in low for word in ("rate limit", "rpm", "tpm", "too many requests")):
+        return False
+    return any(marker in low for marker in
+               ("insufficient_quota", "402", "billing", "余额不足", "额度已用完", "balance"))
+
+
+def _is_infra_error(message: str) -> bool:
+    """基础设施类瞬态故障：网络断连 / 超时 / 上游 5xx。换候选合理，计入熔断瞬态失败。"""
+    low = message.lower()
+    return ("网络错误" in message or "超时" in message
+            or "timeout" in low or "timed out" in low
+            or "connection" in low or "reset" in low or "eof" in low
+            or "overloaded" in low or "http 5" in low)
+
+
+def _is_hard_failure(message: str) -> bool:
+    """确定性失败（对齐 ARTEX llmpool/pool.go isHardFailure）：额度耗尽或 401/403/404。
+
+    这类错误在人工干预前每次调用都会失败，立即熔断；其余失败（429/网络/5xx）
+    属瞬态，连续 _BREAKER_SOFT_TRIPS 次才熔断。
+    """
+    low = message.lower()
+    return (_is_quota_exhausted(message)
+            or "401" in low or "403" in low or "404" in low)
 
 
 class LLMError(RuntimeError):
@@ -136,6 +178,7 @@ class LLMRouter:
         self.providers: dict[str, ProviderConfig] = {}
         self._load()
         self._ensure_throttle()
+        self._ensure_breaker()
 
     def _ensure_throttle(self) -> None:
         """节流状态惰性初始化（测试可用 __new__ 构造裸实例绕过 __init__）。"""
@@ -165,6 +208,50 @@ class LLMRouter:
         self._ensure_throttle()
         with self._throttle_lock:
             self._min_interval = max(self._base_interval, self._min_interval * 0.5)
+
+    def _ensure_breaker(self) -> None:
+        """熔断注册表惰性初始化（与 _ensure_throttle 同模式，兼容 __new__ 裸构造）。
+
+        进程级状态，不跨重启持久化：ARTEX 把冷却窗口落到 PG 以在重启间保留；
+        Camty 是单进程引擎、由 supervisor 负责重启，重启即重置熔断——该边界是有意的。
+        """
+        if hasattr(self, "_breaker_lock"):
+            return
+        self._breaker_lock = threading.Lock()
+        self._breaker = {}
+
+    def _breaker_open_until(self, name: str) -> float:
+        """provider 的熔断冷却截止时刻（time.monotonic 域）；0.0 表示未在冷却。"""
+        self._ensure_breaker()
+        with self._breaker_lock:
+            state = self._breaker.get(name)
+            return state["open_until"] if state else 0.0
+
+    def _trip_breaker(self, name: str, message: str, hard: bool) -> None:
+        """记录一次 provider 失败并按规则推进熔断（对齐 ARTEX health.go Trip）。
+
+        硬失败立即熔断；瞬态失败连续 _BREAKER_SOFT_TRIPS 次熔断。熔断时
+        trips+1、open_until=now+冷却梯[trips-1（末档封顶）]、fails 清零。
+        """
+        self._ensure_breaker()
+        cooldown = 0.0
+        with self._breaker_lock:
+            state = self._breaker.setdefault(name, {"trips": 0, "fails": 0, "open_until": 0.0})
+            state["fails"] += 1
+            if hard or state["fails"] >= _BREAKER_SOFT_TRIPS:
+                state["trips"] += 1
+                cooldown = _BREAKER_LADDER[min(state["trips"] - 1, len(_BREAKER_LADDER) - 1)]
+                state["open_until"] = time.monotonic() + cooldown
+                state["fails"] = 0
+        if cooldown:
+            print(f"[llm-pool] {name} 已熔断，冷却 {cooldown:.0f}s: "
+                  f"{message[:120].replace(chr(10), ' ')}")
+
+    def _pass_breaker(self, name: str) -> None:
+        """成功一次 → 状态全清（对齐 ARTEX health.go Pass：trips/fails/open_until 全清）。"""
+        self._ensure_breaker()
+        with self._breaker_lock:
+            self._breaker.pop(name, None)
 
     def _load(self) -> None:
         if not self.vault_path.exists():
@@ -247,6 +334,20 @@ class LLMRouter:
              timeout: float = 300.0) -> dict:
         """池化调用：候选 provider 依次尝试，故障自动切换下一个（llm 池退避）。
 
+        韧性语义（移植自 ARTEX llmpool）：
+        - 额度二分：真额度耗尽（余额/计费/402）不做同 provider 退避——余额不会在
+          20s 内恢复，干等是浪费，立即熔断并换下一候选（不消耗 429 退避预算）；
+          瞬时限流（429/rate limit）才值得退避等待，LLM_429_RETRIES 语义保留。
+        - 熔断注册表：硬失败（额度耗尽/401/403/404）立即熔断，瞬态失败（限流/网络
+          断连/5xx）连续 3 次熔断，冷却梯 1min/5min/30min；冷却期内的候选被跳过，
+          全部冷却时仍试原链头——引擎停转比多一次失败更糟（pool.go order() 的
+          last resort）。成功一次即全清。
+        - 安全窗口：_post 是一次性请求/响应（非流式、无增量交付），失败时不可能
+          有部分输出已交付给调用方——任何失败都天然落在"安全窗口"内，重试/换
+          候选不会重复已交付的内容。这等价于 ARTEX task_llm.go 的 commit-window
+          判定（streamEventCommitsOutput）：流式协议需要一个显式判据来回答"已
+          交付了没有"，非流式由构造直接满足"已交付不重放"的硬底线，故无需判定。
+
         timeout：单次 HTTP 请求上限（秒）。引擎内建议 45-60s，防 worker 空转。
         """
         candidates = self.resolve_candidates(role)
@@ -255,8 +356,18 @@ class LLMRouter:
                 f"没有 provider 覆盖角色 '{role}'。"
                 f"先用 `python -m camty keys set` 配置（见 README）"
             )
-        last_exc: Exception | None = None
+        now = time.monotonic()
+        live: list[tuple[ProviderConfig, str]] = []
         for cfg, model in candidates:
+            open_until = self._breaker_open_until(cfg.name)
+            if open_until > now:
+                print(f"[llm-pool] {cfg.name} 熔断冷却中（剩 {open_until - now:.0f}s），跳过")
+                continue
+            live.append((cfg, model))
+        if not live:
+            live = candidates[:1]  # 全部冷却 → 仍试原链头（stalling the engine is worse than one more failed request）
+        last_exc: Exception | None = None
+        for cfg, model in live:
             attempt = 0
             while True:
                 self._throttle()
@@ -268,6 +379,7 @@ class LLMRouter:
                     else:
                         result = self._chat_openai(cfg, model, messages, tools, timeout)
                     self._on_success()
+                    self._pass_breaker(cfg.name)
                     usage = result.get("usage") or {}
                     self.usage.record(
                         role, cfg.name, model,
@@ -279,7 +391,17 @@ class LLMRouter:
                     self.usage.record(role, cfg.name, model, ok=False, error=str(exc))
                     last_exc = exc
                     attempt += 1
-                    if _is_rate_limit_error(str(exc)) and attempt <= LLM_429_RETRIES:
+                    message = str(exc)
+                    if _is_quota_exhausted(message):
+                        # 真额度耗尽：立即熔断 + 换候选（不做同 provider 退避，
+                        # 不消耗 LLM_429_RETRIES——等 20s 余额也不会回来）
+                        self._trip_breaker(cfg.name, message, hard=True)
+                        if len(live) > 1:
+                            print(f"[llm-pool] {cfg.name} 额度耗尽，立即切换下一候选: {exc}")
+                        break
+                    if _is_rate_limit_error(message) and attempt <= LLM_429_RETRIES:
+                        # 瞬时限流：现有同 provider 退避重试路径（语义不变）
+                        self._trip_breaker(cfg.name, message, hard=False)
                         backoff = LLM_429_BACKOFF * attempt
                         self._on_rate_limited()
                         print(f"[llm] {cfg.name} 上游限流（429），退避 {backoff:.0f}s 后重试"
@@ -287,7 +409,11 @@ class LLMRouter:
                               f"{self._min_interval:.1f}s）")
                         time.sleep(backoff)
                         continue
-                    if len(candidates) > 1:
+                    if _is_hard_failure(message):
+                        self._trip_breaker(cfg.name, message, hard=True)
+                    elif _is_rate_limit_error(message) or _is_infra_error(message):
+                        self._trip_breaker(cfg.name, message, hard=False)
+                    if len(live) > 1:
                         print(f"[llm-pool] {cfg.name} 调用失败，切换下一候选: {exc}")
                     break  # 换下一候选
         raise last_exc  # type: ignore[misc]

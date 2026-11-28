@@ -41,6 +41,24 @@ MAX_PLAN_FAILURES = 3   # 规划连续失败次数 → 降级 pack 确定性模�
 MAX_RESPAWN = 2         # 同一 item 派意图上限（最多派发 MAX_RESPAWN 次）→ 死循环检测
 INFRA_EXTRA_BUDGET = 2  # INFRA-FAIL 项的重臂预算加成（供应商抖动不与战术失败同权）
 PRIOR_KNOWLEDGE_LIMIT = 3000  # 侦察接力种子正文上限（规划者+worker 共享注入）
+# R7-A 机制 3/4/6（ARTEX 移植）：收尾轮数 / model_error 重跑 / 空转续跑上限
+SETTLEMENT_TURNS = 2          # settlement 收尾回合上限（ARTEX wrapup.go:94-100）
+MODEL_ERROR_RETRIES = 2      # model_error 收场后原地重跑次数（ARTEX engine.go:72）
+MODEL_ERROR_BACKOFF = 3.0    # 每次重跑前退避（ARTEX engine.go:73）
+EMPTY_TURN_NUDGES = 2         # 空转回合（无正文无工具）注入续跑指令上限（ARTEX engine.go:553）
+
+# 机制 3：步数预算耗尽前的收尾词（ARTEX wrapup 语义——预算墙前注入收尾指令，
+# 强制把已识别未上报的结论写回，撞步数 ≠ 一无所获）
+SETTLEMENT_PROMPT = (
+    "【预算收尾】步数预算即将耗尽。不要再发起新的探测或利用类工具调用。"
+    "把已识别但未上报的结论立即用 report-result 工具上报（verdict 按真实结果），"
+    "然后输出最终总结文本结束。")
+
+# 机制 6：空转回合续跑指令（ARTEX emptyTurnNudge——思考完了没动手，追加指令
+# 让它带着已产出的思考继续，重发整个 prompt 只会让模型再想一遍）
+EMPTY_TURN_NUDGE = (
+    "【空转提醒】上一回合没有正文也没有工具调用。直接执行下一步："
+    "调用工具，或输出最终总结。")
 
 PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前态势维护攻击链 todolist。
 
@@ -50,10 +68,13 @@ PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前�
 3. 串行利用链用 depends_on 表达；侦察类无依赖项并行
 4. 已被台账 verified finding 满足的步骤标 done；被证伪/无法推进的标 blocked
 5. 新步骤只加有真实攻击价值的；宁少勿滥
-6. blocked 项会在引擎空闲时自动重派（note 标"重派重试"）——重派前改写该项打法
-   （title/note 给出不同思路），不要原样重试。note 标"重派预算耗尽"的项已永久
-   blocked，依赖它的条目永远不会执行——必须为其重排路线（改 depends_on/换打法/
-   新建替代项）。
+6. blocked/exhausted 项会在引擎空闲时自动重派（note 标"重派重试"）——重派前改写
+   该项打法（title/note 给出不同思路），不要原样重试。note 标"重派预算耗尽"的项
+   已永久 blocked，依赖它的条目永远不会执行——必须为其重排路线（改 depends_on/
+   换打法/新建替代项）。终态语义：exhausted=预算掐断探到一半（可接进度续派，续派
+   worker 自带前次过程记录）；blocked=执行出错，按 blocked 子类分流：infra=供应商
+   故障 → 直接重派同方向；verify_failed=探针未过 → 换验证角度重做；tactical=
+   战术失败 → 换打法。todolist 行内 [blocked/子类] 可见。
 7. 台账引用（F-xxx）必须是 ledger_digest 中真实存在的 ID——台账为空时禁止编造
    任何 F-xxx 引用；重排/替代依据要写实际证据摘要（端点、参数、观察），不得虚构
    finding ID。
@@ -163,6 +184,9 @@ class Engine:
         self._plan_failures = 0     # 连续失败计数（降级阈值）
         self._spawn_counts: dict[str, int] = {}   # 死循环检测：item 派发次数
         self._rearm_counts: dict[str, int] = {}   # 重臂计数，防规划者状态乒乓
+        # R7-A 机制 4：model_error 原地重跑计数（per item，跨重臂轮持续——
+        # 自动重跑优先，重臂是进程外兜底；ARTEX engine.go:72 modelErrorRetries）
+        self._model_error_retries: dict[str, int] = {}
         self._skill_block: str | None = None     # planner_skill 方法论块（惰性加载缓存）
         self._prior_block: str | None = None     # 侦察接力种子块（惰性加载缓存）
 
@@ -325,18 +349,22 @@ class Engine:
                 # BUG-17：verify 探针透传——规划者输出优先，缺失沿用旧值
                 # （worker 自报成功后引擎按探针复验，探针在重派轮间持续生效）
                 "verify": item.get("verify") or prev.get("verify"),
+                # R7-A 机制 2：blocked 子类只由引擎终态分流写入——规划者不得
+                # 编造/清除，merge 只透传 prev 值（重臂翻 pending 时 storage 已清）
+                "blocked_reason": prev.get("blocked_reason"),
             })
-        # BUG-10 守卫：规划者不得把 worker 判 blocked 的项翻成 done——
+        # BUG-10 守卫：规划者不得把 worker 判 blocked/exhausted 的项翻成 done——
         # done 的唯一合法来源是 worker 的成功判定（防规划者幻觉状态越权
         # 推翻一线执行判定）。BUG-12 重臂后的 pending 同样受保护：重臂项
         # 是 worker 失败后等待重派的状态，规划者直接翻 done 等于绕过重试
         # 伪造完成（两步翻案：blocked → 引擎重臂 pending → 规划者 done）。
+        # R7-A 机制 2：exhausted 与 blocked 同守（撞预算≠完成，同样不得翻案）。
         for item in merged:
             prev = existing.get(item["item_id"], {})
             rearmed_pending = (prev.get("status") == "pending"
                                and not prev.get("intent_id")
                                and self._rearm_counts.get(item["item_id"], 0) > 0)
-            if item["status"] == "done" and (prev.get("status") == "blocked"
+            if item["status"] == "done" and (prev.get("status") in ("blocked", "exhausted")
                                              or rearmed_pending):
                 item["status"] = prev.get("status") or "blocked"
         # 空计划守卫：LLM 输出空/全无效 todolist 时不得清空既有计划（BUG-06 实录：
@@ -422,6 +450,11 @@ class Engine:
     def _rearm_blocked(self) -> int:
         """BUG-12：blocked 生命周期——引擎无事可派时回收仍有重派预算的 blocked 项。
 
+        R7-A 机制 2.5：exhausted 项同样参与重臂（ARTEX ReopenIntent 对 blocked/
+        exhausted 都开放）——撞步数探到一半的项续作优先级与 blocked 等同，
+        与 blocked 同预算同守卫。预算耗尽标注/死循环检测同步认识 exhausted
+        （预算耗尽的 exhausted 项转永久 blocked + 标注，与 blocked 同归宿）。
+
         重臂不变量 rearms < dispatches：每次重臂必须先兑现成一次真实派发才能再次重臂
         （防规划者把 pending/block 来回翻的乒乓空转）。dispatches >= 预算的项永久
         blocked，note 标注"重派预算耗尽"供规划者重排依赖它的条目；预算 = MAX_RESPAWN，
@@ -430,7 +463,7 @@ class Engine:
         """
         rearmed = 0
         for item in self.todolist.items():
-            if item["status"] != "blocked" or item.get("intent_id"):
+            if item["status"] not in ("blocked", "exhausted") or item.get("intent_id"):
                 continue
             item_id = item["item_id"]
             dispatches = self._spawn_counts.get(item_id, 0)
@@ -492,20 +525,46 @@ class Engine:
         return len(completed)
 
     def _worker(self, goal: dict, intent: dict) -> bool:
+        """意图执行 + 终态分流（R7-A 机制 2/4/5）。
+
+        ARTEX engine.go:1130-1153 语义：撞步数 ≠ 完成。正常 → done；
+        steps_exhausted → exhausted（探了没做完，可接进度续派）；其余失败 →
+        blocked + blocked_reason 子类（infra/verify_failed/tactical）；异常 →
+        blocked（infra 例外走机制 4 原地重跑）。done 即结清 transcript。
+        """
         node_id = intent["node_id"]
-        try:
-            ok, result_digest = self._execute_intent(intent)
-        except Exception as exc:  # noqa: BLE001 - worker 异常不拖垮引擎
-            self.graph.set_status(node_id, "blocked")
-            self.graph.trace(node_id, 0, "engine", {"intent": intent["title"]},
-                             f"worker 异常: {exc}")
-            note = str(exc)[:200]
-            if _is_infra_error(exc):
-                # BUG-14：INFRA-FAIL 前缀是重臂预算加成的判定标记（note 经重臂
-                # 格式保留前 150 字符而跨轮延续，下一轮预算判定继续生效）
-                note = "INFRA-FAIL: " + note
-            self._mark_item(intent, "blocked", note)
-            return False
+        item_id = self._intent_item_id(intent)
+        findings_before = len(self.eng.ledger.findings)  # 机制 5：写回差值
+        while True:
+            try:
+                ok, result_digest, exit_reason = self._execute_intent(intent)
+                break
+            except Exception as exc:  # noqa: BLE001 - worker 异常不拖垮引擎
+                # 机制 4（ARTEX engine.go:1027-1045）：model_error ≠ 任务失败——
+                # 供应商/网络类异常原地重跑（transcript 机制保证续作不重头），
+                # 重跑不建新意图节点；计数 per item 跨重臂轮持续，重臂兜底在后
+                if (item_id and _is_infra_error(exc)
+                        and self._model_error_retries.get(item_id, 0) < MODEL_ERROR_RETRIES
+                        and self._steps < self.max_total_steps):
+                    self._model_error_retries[item_id] = \
+                        self._model_error_retries.get(item_id, 0) + 1
+                    print(f"[worker] {node_id} model_error 收场"
+                          f"（{str(exc)[:80]}），{MODEL_ERROR_BACKOFF:.0f}s 后原地重跑"
+                          f"（{self._model_error_retries[item_id]}/{MODEL_ERROR_RETRIES}）")
+                    time.sleep(MODEL_ERROR_BACKOFF)
+                    continue
+                self.graph.set_status(node_id, "blocked")
+                self.graph.trace(node_id, 0, "engine", {"intent": intent["title"]},
+                                 f"worker 异常: {exc}")
+                note = str(exc)[:200]
+                reason = "tactical"
+                if _is_infra_error(exc):
+                    # BUG-14：INFRA-FAIL 前缀是重臂预算加成的判定标记（note 经重臂
+                    # 格式保留前 150 字符而跨轮延续，下一轮预算判定继续生效）
+                    note = "INFRA-FAIL: " + note
+                    reason = "infra"
+                self._mark_item(intent, "blocked", note, blocked_reason=reason)
+                return False
         if ok:
             # BUG-17：done = worker 自报成功 + 引擎按条目 verify 探针机械复验。
             # 探针不过 = blocked（fail-closed）——证据锚定从提示词约束升级为
@@ -521,11 +580,43 @@ class Engine:
                 # 探针结论放 digest 前部：_mark_item 的 note 截断 [:200] 之下
                 # "verify通过/未过" 字样仍可见（供规划者看见重排依据）
                 result_digest = f"{probe_note}; {result_digest}"
-        self.graph.set_status(node_id, "done" if ok else "blocked")
+        # 机制 2：终态分流（对齐 ARTEX engine.go:1133-1145）
+        if ok:
+            item_status = "done"
+        elif exit_reason == "steps_exhausted":
+            item_status = "exhausted"
+        else:
+            item_status = "blocked"
+        self.graph.set_status(node_id, item_status)
         # yields 边：意图产出的 fact 摘要
         fact_id = self.graph.add_node("fact", result_digest[:200])
         self.graph.link(node_id, fact_id, "yields")
-        self._mark_item(intent, "done" if ok else "blocked", result_digest[:200])
+        # blocked_reason 子类（引擎判定，规划者只读）：探针未过 / infra 标记 /
+        # 诚实报失败与无标记 —— 按子类分流重派方向（见 PLANNER_SYSTEM 规则 6）
+        reason = None
+        if item_status == "blocked":
+            if "verify未过" in result_digest:
+                reason = "verify_failed"
+            elif "INFRA-FAIL" in result_digest:
+                reason = "infra"
+            else:
+                reason = "tactical"
+        # 机制 5（ARTEX tools.go:139-161 WriteCounts）：写回差值进终态 note——
+        # "探了但零写回"对规划者是可行动信号；digest 先截断再拼接，标记不被
+        # [:200] 截掉（planner 始终可见）
+        delta = len(self.eng.ledger.findings) - findings_before
+        write_note = (f"写回 findings=+{delta}" if delta
+                      else "写回 findings=+0（探了但零写回）")
+        self._mark_item(intent, item_status,
+                        f"{result_digest[:200]} | {write_note}",
+                        blocked_reason=reason)
+        # 机制 1：done 即结清——成功意图的 transcript 删除；重派只发生在
+        # 失败/exhausted 上（ARTEX：transcript 是失败续作用的）
+        if item_status == "done" and item_id:
+            try:
+                self.eng.db.delete_worker_transcript(item_id)
+            except Exception:  # noqa: BLE001 - 结清失败不推翻完成判定
+                pass
         return ok
 
     def _intent_item_id(self, intent: dict) -> str | None:
@@ -547,14 +638,17 @@ class Engine:
         return next((i for i in self.todolist.items() if i["item_id"] == item_id),
                     None)
 
-    def _mark_item(self, intent: dict, status: str, note: str) -> None:
+    def _mark_item(self, intent: dict, status: str, note: str,
+                   blocked_reason: str | None = None) -> None:
         item_id = self._intent_item_id(intent)
         if item_id:
-            self.todolist.mark(item_id, status, note=note)
+            self.todolist.mark(item_id, status, note=note, blocked_reason=blocked_reason)
 
     # ---- 意图执行（LLM 工具循环 / 确定性步骤） ----
 
-    def _execute_intent(self, intent: dict) -> tuple[bool, str]:
+    def _execute_intent(self, intent: dict) -> tuple[bool, str, str]:
+        """→ (ok, digest, exit_reason)。exit_reason 判定见 _llm_worker；
+        确定性路径恒 completed，异常路径由 _worker 按 exception 分流。"""
         payload = {}
         if intent.get("payload"):
             try:
@@ -566,49 +660,57 @@ class Engine:
             return self._llm_worker(intent, payload)
         return self._deterministic_worker(intent, payload)
 
-    def _deterministic_worker(self, intent: dict, payload: dict) -> tuple[bool, str]:
+    def _deterministic_worker(self, intent: dict, payload: dict) -> tuple[bool, str, str]:
         """pack 步骤执行（复用 runner 单步语义 + 规则门/审批/留痕）。"""
         from camty.agent.runner import DeterministicRunner, _resolve_args
 
         node_id = intent["node_id"]
         step = payload.get("note")
         if not step:
-            return True, "空步骤"
+            return True, "空步骤", "completed"
         try:
             step = json.loads(step)
         except json.JSONDecodeError:
-            return False, "步骤 payload 不可解析"
+            return False, "步骤 payload 不可解析", "completed"
         adapter_name = step.get("adapter", "")
         adapter = self.registry.get(adapter_name)
         if adapter is None:
-            return False, f"适配器未实现: {adapter_name}"
+            return False, f"适配器未实现: {adapter_name}", "completed"
         args = _resolve_args(step.get("args", {}), self.eng.context)
         if getattr(adapter, "requires_finding", False) and "finding_id" not in args:
             latest = [f for f in self.eng.ledger.findings if f.verified]
             if not latest:
-                return False, "门控拒绝：无 verified finding"
+                return False, "门控拒绝：无 verified finding", "completed"
             args = {**args, "finding_id": latest[-1].id}
         gate = _gate_finding(adapter, args, self.eng.ledger)
         if gate:
-            return False, gate
+            return False, gate, "completed"
         reason = check_rules(self.eng.cfg, adapter_name, args)
         if reason:
-            return False, f"规则门拒绝: {reason}"
+            return False, f"规则门拒绝: {reason}", "completed"
         if adapter.requires_confirm:
             proceed, mode, note = decide_confirm(self.eng, adapter, args, self.router)
             self.eng.audit.record(adapter_name, args, ok=proceed, note=f"approval[{mode}]: {note}")
             if not proceed:
-                return False, f"审批拒绝: {note}"
+                return False, f"审批拒绝: {note}", "completed"
         runner = DeterministicRunner(self.eng, self.registry)
         result = runner._run_single(step)
         self._steps += 1
         digest = f"{adapter_name}: {result['summary']}"
         self.graph.trace(node_id, self._steps, adapter_name,
                          args, digest, result.get("evidence"))
-        return True, digest
+        return True, digest, "completed"
 
-    def _llm_worker(self, intent: dict, payload: dict) -> tuple[bool, str]:
-        """有界工具循环 + 过程留痕 + 跨意图检索 + 黑板继承。"""
+    def _llm_worker(self, intent: dict, payload: dict) -> tuple[bool, str, str]:
+        """有界工具循环 + 过程留痕 + 跨意图检索 + 黑板继承。
+
+        R7-A 增量：机制 1 transcript 落盘/Resume（ARTEX worker.go:497-516——
+        会话锚定意图，重领时 prior + "继续执行。" 续作，多步链路断连不丢上下文）；
+        机制 3 settlement 收尾轮（步数耗尽未自然收尾时强制写回）；机制 6 空转
+        回合 nudge（ARTEX engine.go:552-619）。返回 (ok, digest, exit_reason)：
+        无工具调用自然收尾 → completed；for 循环跑满未 break（含收尾轮）→
+        steps_exhausted；预算早退 → global_budget。
+        """
         from camty.agent.blackboard import Blackboard, ledger_digest
         from camty.agent.goals import constraints_prompt
 
@@ -652,6 +754,7 @@ class Engine:
             },
         })
         node_id = intent["node_id"]
+        item_id = payload.get("item_id") if isinstance(payload, dict) else None
         constraints = constraints_prompt(self.eng.cfg)
         blackboard = Blackboard(self.eng).summary()
         worker_system = WORKER_SYSTEM.format(
@@ -664,51 +767,140 @@ class Engine:
         if constraints:
             worker_system += f"\n{constraints}\n"
         worker_system += self._prior_knowledge_block()
-        messages = [
-            {"role": "system", "content": worker_system},
-            {"role": "user", "content": f"开始执行意图: {intent['title']}"},
-        ]
+        messages = [{"role": "system", "content": worker_system}]
+        # 机制 1：Resume——prior 非空则 [system] + prior + "继续执行。"（替代
+        # 开场白）；多步链路失败重派时续作不重头（ARTEX worker.go Resume 语义）
+        prior = None
+        if item_id:
+            try:
+                prior = self.eng.db.load_worker_transcript(item_id)
+            except Exception:  # noqa: BLE001 - 坏值/库故障按无历史处理（正常开局）
+                prior = None
+        if prior:
+            messages.extend(prior)
+            messages.append({"role": "user", "content": "继续执行。"})
+        else:
+            messages.append({"role": "user",
+                             "content": f"开始执行意图: {intent['title']}"})
         digest_parts = []
         real_calls = 0  # 真实适配器调用计数（叙事不算产出，BUG-08）
         reported = None  # report-result 工具上报的判定（BUG-11：权威，覆盖文本标记）
-        for step_i in range(PER_INTENT_STEPS):
-            if self._steps >= self.max_total_steps:
-                return (bool(digest_parts), "预算耗尽: " + "; ".join(digest_parts[-2:]))
-            resp = self._chat_with_retry(messages, tools)
-            messages.append({"role": "assistant", "content": resp["content"],
-                             "tool_calls": resp.get("tool_calls") or []})
-            if not resp.get("tool_calls"):
-                summary = (resp.get("content") or "")[:400]
-                self.graph.trace(node_id, step_i, "llm", {}, summary)
-                digest_parts.append(summary)
-                break
-            for tc in resp["tool_calls"]:
-                self._steps += 1
-                args = tc.get("arguments") or {}
-                if tc.get("name") == "report-result":
-                    # BUG-11：上报拦截——不执行工具、不计 real_calls（纯叙事上报不算产出）
-                    reported = "成功" if "成功" in str(args.get("verdict", "")) else "失败"
-                    self.graph.trace(node_id, step_i, "report-result",
-                                     {"verdict": reported,
-                                      "evidence": str(args.get("evidence", ""))[:300]},
-                                     f"worker 上报判定: {reported}")
-                    messages.append({"role": "tool", "tool_call_id": tc["id"],
-                                     "content": self._tool_content_json(
-                                         {"ok": True, "verdict": reported,
-                                          "message": "判定已记录。请输出最终总结文本结束，不再调用工具。"})})
-                    continue
-                if tc.get("name") in self.registry:
-                    real_calls += 1
-                content = self._execute_tool_call(node_id, step_i, tc)
-                messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
-                from camty.guardrail.steer import as_prompt, take_pending
+        nudged = 0       # 机制 6：空转续跑计数（每意图执行限 EMPTY_TURN_NUDGES 次）
+        natural_end = False
+        exit_reason = "steps_exhausted"
+        try:
+            for step_i in range(PER_INTENT_STEPS):
+                if self._steps >= self.max_total_steps:
+                    exit_reason = "global_budget"
+                    return (bool(digest_parts),
+                            "预算耗尽: " + "; ".join(digest_parts[-2:]), exit_reason)
+                resp = self._chat_with_retry(messages, tools)
+                messages.append({"role": "assistant", "content": resp["content"],
+                                 "tool_calls": resp.get("tool_calls") or []})
+                if not resp.get("tool_calls"):
+                    content = resp.get("content") or ""
+                    # 机制 6：空转回合（无正文无工具）不 break——注入续跑指令，
+                    # 超限后按现有逻辑收场（ARTEX Stop 钩子 emptyTurnNudge）
+                    if not content.strip() and nudged < EMPTY_TURN_NUDGES:
+                        nudged += 1
+                        self.graph.trace(node_id, step_i, "llm", {},
+                                         "空转回合，注入续跑提醒")
+                        messages.append({"role": "user", "content": EMPTY_TURN_NUDGE})
+                        self._save_transcript(item_id, messages)
+                        continue
+                    summary = content[:400]
+                    self.graph.trace(node_id, step_i, "llm", {}, summary)
+                    digest_parts.append(summary)
+                    natural_end = True
+                    self._save_transcript(item_id, messages)
+                    break
+                turn_reported, real_delta = self._process_tool_calls(
+                    node_id, step_i, resp, messages)
+                if turn_reported is not None:
+                    reported = turn_reported
+                real_calls += real_delta
+                self._save_transcript(item_id, messages)
+            if not natural_end:
+                # 机制 3：settlement 收尾轮（ARTEX wrapup.go:94-100）——步数耗尽
+                # 未自然收尾时注入收尾词，至多 SETTLEMENT_TURNS 轮强制写回；
+                # 收尾轮的工具调用不计 PER_INTENT_STEPS 但计入总步数与 real_calls，
+                # report-result 上报的 verdict 参与最终判定
+                messages.append({"role": "user", "content": SETTLEMENT_PROMPT})
+                self._save_transcript(item_id, messages)
+                for _ in range(SETTLEMENT_TURNS):
+                    if self._steps >= self.max_total_steps:
+                        break
+                    resp = self._chat_with_retry(messages, tools)
+                    messages.append({"role": "assistant", "content": resp["content"],
+                                     "tool_calls": resp.get("tool_calls") or []})
+                    if not resp.get("tool_calls"):
+                        summary = (resp.get("content") or "")[:400]
+                        self.graph.trace(node_id, step_i, "llm", {},
+                                         f"收尾轮总结: {summary}")
+                        digest_parts.append(summary)
+                        self._save_transcript(item_id, messages)
+                        break
+                    turn_reported, real_delta = self._process_tool_calls(
+                        node_id, step_i, resp, messages)
+                    if turn_reported is not None:
+                        reported = turn_reported
+                    real_calls += real_delta
+                    self._save_transcript(item_id, messages)
+                    if turn_reported is not None:
+                        break  # 上报即收场（verdict 已进判定）
+            ok = self._intent_produced(intent, real_calls) and self._evaluate_result(reported, digest_parts)
+            exit_reason = "completed" if natural_end else "steps_exhausted"
+            return ok, "; ".join(digest_parts) or "（无总结输出）", exit_reason
+        finally:
+            # 机制 1：异常路径（_chat_with_retry 耗尽上抛）也尽力保存一次——
+            # transcript 是失败续作的上下文，崩在半路的进度不能丢
+            self._save_transcript(item_id, messages)
 
-                notes = take_pending(self.eng)
-                if notes:
-                    messages.append({"role": "user", "content": as_prompt(notes)})
-                    print(f"[steer] {node_id} 收到 operator 转向: {notes[0]['message'][:60]}")
-        ok = self._intent_produced(intent, real_calls) and self._evaluate_result(reported, digest_parts)
-        return ok, "; ".join(digest_parts) or "（无总结输出）"
+    def _save_transcript(self, item_id: str | None, messages: list) -> None:
+        """best-effort 落盘（system 由 storage 过滤；失败不阻断 worker）。"""
+        if not item_id:
+            return
+        try:
+            self.eng.db.save_worker_transcript(item_id, messages[1:])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _process_tool_calls(self, node_id: str, step_i: int, resp: dict,
+                            messages: list) -> tuple[str | None, int]:
+        """执行一轮 tool_calls（主循环与 settlement 收尾轮共用）。
+
+        返回 (reported, real_delta)：reported —— 本轮 report-result 上报的
+        verdict（None=本轮无上报，调用方保持原值）；real_delta —— 本轮真实
+        适配器调用数。所有工具调用（含 report-result 上报）计入总步数。
+        """
+        reported = None
+        real_delta = 0
+        for tc in resp["tool_calls"]:
+            self._steps += 1
+            args = tc.get("arguments") or {}
+            if tc.get("name") == "report-result":
+                # BUG-11：上报拦截——不执行工具、不计 real_calls（纯叙事上报不算产出）
+                reported = "成功" if "成功" in str(args.get("verdict", "")) else "失败"
+                self.graph.trace(node_id, step_i, "report-result",
+                                 {"verdict": reported,
+                                  "evidence": str(args.get("evidence", ""))[:300]},
+                                 f"worker 上报判定: {reported}")
+                messages.append({"role": "tool", "tool_call_id": tc["id"],
+                                 "content": self._tool_content_json(
+                                     {"ok": True, "verdict": reported,
+                                      "message": "判定已记录。请输出最终总结文本结束，不再调用工具。"})})
+                continue
+            if tc.get("name") in self.registry:
+                real_delta += 1
+            content = self._execute_tool_call(node_id, step_i, tc)
+            messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
+            from camty.guardrail.steer import as_prompt, take_pending
+
+            notes = take_pending(self.eng)
+            if notes:
+                messages.append({"role": "user", "content": as_prompt(notes)})
+                print(f"[steer] {node_id} 收到 operator 转向: {notes[0]['message'][:60]}")
+        return reported, real_delta
 
     def _chat_with_retry(self, messages: list, tools: list) -> dict:
         """worker 决策调用带一次重试（BUG-03：供应商瞬时抖动不应整杀 worker）。
@@ -748,27 +940,56 @@ class Engine:
         gate = _gate_finding(adapter, args, self.eng.ledger)
         if gate:
             self.eng.audit.record(name, args, ok=False, note="finding-gate 拒绝")
-            return self._tool_content_json({"error": gate})
+            return self._tool_content_json({"error": self._platform_deny(gate)})
         reason = check_rules(self.eng.cfg, name, args)
         if reason:
             self.eng.audit.record(name, args, ok=False, note=f"rule-deny: {reason}")
-            return self._tool_content_json({"error": f"规则门拒绝: {reason}"})
+            return self._tool_content_json(
+                {"error": self._platform_deny(f"规则门拒绝: {reason}")})
         if adapter.requires_confirm:
             proceed, mode, note = decide_confirm(self.eng, adapter, args, self.router)
             self.eng.audit.record(name, args, ok=proceed, note=f"approval[{mode}]: {note}")
             if not proceed:
-                return self._tool_content_json({"error": f"审批拒绝: {note}"})
+                return self._tool_content_json(
+                    {"error": self._platform_deny(f"审批拒绝: {note}")})
         try:
             result = adapter.run(args, self.eng.ctx)
             _merge_result(self.eng, result,
                           derived_from=[args["finding_id"]] if args.get("finding_id") else None)
             self.graph.trace(node_id, step_i, name, args, result.summary, result.evidence)
             return self._tool_content_json(
-                {"summary": result.summary, "data": result.data, "evidence": result.evidence})
+                {"summary": result.summary, "data": result.data, "evidence": result.evidence,
+                 **self._g5_attribution(result.summary)})
         except ToolUnavailable as exc:
             return self._tool_content_json({"error": str(exc)})
         except Exception as exc:  # noqa: BLE001 - 单工具失败不终止意图
             return self._tool_content_json({"error": str(exc)})
+
+    @staticmethod
+    def _platform_deny(reason: str) -> str:
+        """R7-C 拦截话术框架（ARTEX guard.go:126-141）。
+
+        裸的"拒绝/不允许"在渗透 agent 的语境里读起来像目标侧 WAF/403，本能是
+        绕过；明确说这是 Camty 平台的交战管控，agent 才会换路线而不是硬闯。
+        """
+        return f"【Camty 平台管控·非目标防御】{reason}（这是交战引擎的操作边界，" \
+               f"不是目标网站的拦截——不要试图绕过）"
+
+    @staticmethod
+    def _g5_attribution(summary: str) -> dict:
+        """R7-C 目标侧失败归因（ARTEX guard.go:143-163 G5 Observer）。
+
+        工具结果摘要按 WAF/风控特征分类，给 worker 一句归因提示——"目标在拦"
+        与"操作出错"的处置完全不同：前者换路径/换指纹，后者修参数。
+        """
+        low = (summary or "").lower()
+        if any(sig in low for sig in ("waf", "captcha", "challenge", "cloudflare")):
+            return {"attribution": "目标侧防护/WAF 拦截——换路径、换载荷形态或换指纹，重试同参数无效"}
+        if any(sig in low for sig in ("403", "forbidden", "denied", "blocked")):
+            return {"attribution": "目标侧拒绝/风控——可能是权限不足或拦截，换路径或提升凭据"}
+        if any(sig in low for sig in ("429", "rate limit", "too many requests")):
+            return {"attribution": "目标侧限流——降频或换路径，立刻重试会加重"}
+        return {}
 
     def _run_verify(self, item: dict) -> tuple[bool, str]:
         """BUG-17：里程碑条目的机械复验探针（fail-closed）。

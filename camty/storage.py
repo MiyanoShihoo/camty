@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS todolist (
     status TEXT NOT NULL DEFAULT 'pending',
     intent_id TEXT,
     note TEXT,
-    verify TEXT
+    verify TEXT,
+    blocked_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS phase_progress (
     phase_id TEXT NOT NULL,
@@ -98,7 +99,16 @@ CREATE TABLE IF NOT EXISTS audit_anchor (
     head_hash TEXT NOT NULL DEFAULT '',
     created_ts TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS worker_transcripts (
+    item_id TEXT PRIMARY KEY,
+    messages TEXT NOT NULL,
+    updated_ts TEXT NOT NULL
+);
 """
+
+# worker transcript 落盘上限（条）：超过只保留最近 N 条（防长意图无限膨胀——
+# ARTEX Resume 语义的续作只需要尾部过程，头部历史随步数自然淘汰）
+WORKER_TRANSCRIPT_LIMIT = 100
 
 
 def _parse_verify(raw: str | None) -> dict | None:
@@ -113,7 +123,7 @@ def _parse_verify(raw: str | None) -> dict | None:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """幂等迁移：老库补 derived_from / disposal / verify 列（既有行为不破坏）。"""
+    """幂等迁移：老库补 derived_from / disposal / verify / blocked_reason 列。"""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)").fetchall()}
     if "derived_from" not in cols:
         conn.execute("ALTER TABLE findings ADD COLUMN derived_from TEXT")
@@ -124,6 +134,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     try:
         conn.execute("ALTER TABLE todolist ADD COLUMN verify TEXT")
     except Exception:  # noqa: BLE001 - 列已存在（OperationalError）或其它库异常
+        pass
+    # R7-A 机制 2：老库 todolist 补 blocked_reason 列（blocked 子类 infra/
+    # verify_failed/tactical；新库建表已含，同样防御吞掉）
+    try:
+        conn.execute("ALTER TABLE todolist ADD COLUMN blocked_reason TEXT")
+    except Exception:  # noqa: BLE001
         pass
     conn.commit()
 
@@ -349,49 +365,54 @@ class StateDB:
 
     # ---- 共享 todolist ----
 
-    def mark_todolist_item(self, item_id: str, status: str, note: str = "") -> None:
+    def mark_todolist_item(self, item_id: str, status: str, note: str = "",
+                           blocked_reason: str | None = None) -> None:
         """单条原子更新（并发安全）。
 
         旧路径是 load→内存改→DELETE 全表+重插（RMW）：两线程并发 mark 不同项时，
         后提交者会以自己读到的旧快照覆盖前者（丢失更新，PoC 强制切换下 270/300 复现）。
         单条 UPDATE 由 sqlite 保证原子，无跨线程覆盖窗口。
-        note 语义与旧版一致：仅当显式传入时才覆写。
-        blocked 时同时释放 intent_id：blocked intent 不再占用 item 的派发位，
-        规划者可重派（历史意图节点保留在探索图，MAX_RESPAWN 防死循环）。
+        note 语义与旧版一致：仅当显式传入时才覆写（空串保持旧值）。
+        blocked/exhausted 时同时释放 intent_id：终态 intent 不再占用 item 的派发位，
+        规划者/重臂可重派（历史意图节点保留在探索图，MAX_RESPAWN 防死循环）。
+        blocked_reason 状态机（R7-A 机制 2）：标 blocked/exhausted 时若显式传入则
+        覆写、未传则保留旧值；翻回 pending/done 时清空——子类只随 blocked 存活，
+        重臂翻页不携带上一轮的失败原因。
         """
         with self._lock:
-            if status == "blocked":
-                if note:
-                    self.conn.execute(
-                        "UPDATE todolist SET status = ?, note = ?, intent_id = NULL WHERE item_id = ?",
-                        (status, note, item_id))
-                else:
-                    self.conn.execute(
-                        "UPDATE todolist SET status = ?, intent_id = NULL WHERE item_id = ?",
-                        (status, item_id))
-            elif note:
+            if status in ("blocked", "exhausted"):
+                if blocked_reason is None:
+                    row = self.conn.execute(
+                        "SELECT blocked_reason FROM todolist WHERE item_id = ?",
+                        (item_id,)).fetchone()
+                    blocked_reason = row[0] if row else None
                 self.conn.execute(
-                    "UPDATE todolist SET status = ?, note = ? WHERE item_id = ?",
-                    (status, note, item_id))
+                    "UPDATE todolist SET status = ?, note = COALESCE(?, note), "
+                    "intent_id = NULL, blocked_reason = ? WHERE item_id = ?",
+                    (status, note or None, blocked_reason, item_id))
             else:
                 self.conn.execute(
-                    "UPDATE todolist SET status = ? WHERE item_id = ?",
-                    (status, item_id))
+                    "UPDATE todolist SET status = ?, note = COALESCE(?, note), "
+                    "blocked_reason = NULL WHERE item_id = ?",
+                    (status, note or None, item_id))
             self.conn.commit()
 
     def sync_todolist(self, items: list[dict]) -> None:
         with self._lock:
             self.conn.execute("DELETE FROM todolist")
             self.conn.executemany(
-                "INSERT OR REPLACE INTO todolist (item_id, title, depends_on, status, intent_id, note, verify) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO todolist (item_id, title, depends_on, status, intent_id, note, verify, blocked_reason) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (i["item_id"], i["title"],
                      json.dumps(i.get("depends_on") or [], ensure_ascii=False),
                      i.get("status", "pending"), i.get("intent_id"), i.get("note", ""),
                      # BUG-17：verify 探针规格序列化——dict 存 JSON，None/空存 NULL
                      json.dumps(i["verify"], ensure_ascii=False)
-                     if isinstance(i.get("verify"), dict) and i["verify"] else None)
+                     if isinstance(i.get("verify"), dict) and i["verify"] else None,
+                     # R7-A 机制 2：blocked 子类随行持久化（引擎终态分流写入；
+                     # 规划者 merge 只透传 prev 值，不得编造/清除）
+                     i.get("blocked_reason"))
                     for i in items
                 ],
             )
@@ -400,16 +421,58 @@ class StateDB:
     def load_todolist(self) -> list[dict]:
         with self._lock:
             rows = self.conn.execute(
-                "SELECT item_id, title, depends_on, status, intent_id, note, verify FROM todolist ORDER BY item_id"
+                "SELECT item_id, title, depends_on, status, intent_id, note, verify, blocked_reason FROM todolist ORDER BY item_id"
             ).fetchall()
         return [
             {"item_id": r[0], "title": r[1], "depends_on": json.loads(r[2] or "[]"),
              "status": r[3], "intent_id": r[4], "note": r[5],
              # BUG-17：探针规格反序列化——坏值（非 JSON/非 dict）置 None（fail-closed：
              # 引擎对 None verify 不跑探针，损坏行不会误判通过）
-             "verify": _parse_verify(r[6])}
+             "verify": _parse_verify(r[6]),
+             "blocked_reason": r[7]}
             for r in rows
         ]
+
+    # ---- worker transcript（R7-A 机制 1：ARTEX Resume 落盘语义） ----
+
+    def save_worker_transcript(self, item_id: str, messages: list[dict]) -> None:
+        """worker 会话落盘（INSERT OR REPLACE，每意图一行）。
+
+        system 消息过滤（每次 run 按当前态势重建，不存）；超过
+        WORKER_TRANSCRIPT_LIMIT 只保留最近 N 条——续作依赖尾部过程，
+        头部历史随步数自然淘汰，长意图不无限膨胀。
+        """
+        kept = [m for m in messages
+                if isinstance(m, dict) and m.get("role") != "system"][-WORKER_TRANSCRIPT_LIMIT:]
+        with self._lock:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO worker_transcripts (item_id, messages, updated_ts) "
+                "VALUES (?, ?, ?)",
+                (item_id, json.dumps(kept, ensure_ascii=False, default=str),
+                 time.strftime("%Y-%m-%d %H:%M:%S")),
+            )
+            self.conn.commit()
+
+    def load_worker_transcript(self, item_id: str) -> list[dict] | None:
+        """读取续作 transcript；无行/坏值（非 JSON/非 list）返回 None。"""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT messages FROM worker_transcripts WHERE item_id = ?",
+                (item_id,)).fetchone()
+        if not row or not row[0]:
+            return None
+        try:
+            data = json.loads(row[0])
+        except (json.JSONDecodeError, TypeError):
+            return None
+        return data if isinstance(data, list) else None
+
+    def delete_worker_transcript(self, item_id: str) -> None:
+        """done 即结清：成功意图的 transcript 删除（重派只发生在失败/exhausted 上）。"""
+        with self._lock:
+            self.conn.execute(
+                "DELETE FROM worker_transcripts WHERE item_id = ?", (item_id,))
+            self.conn.commit()
 
     def mark_step(self, phase_id: str, step_index: int, status: str = "done") -> None:
         with self._lock:
