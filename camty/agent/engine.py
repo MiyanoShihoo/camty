@@ -309,6 +309,12 @@ class Engine:
             + f"交战目标: {goal['title']}\n"
             + ("任务全文:\n" + mission[:900] + "\n" if mission else "")
             + self._prior_knowledge_block()
+            # BUG-19：工具箱清单进规划者提示词——规划层不知道新武器存在，会按
+            # 种子里"全通道证伪"的旧结论规划（第十一轮实录：sqli-blind-extract
+            # 已装载但规划者仍走 JS 回调路线）。清单是全部适配器名，worker 细节
+            # 由工具 schema 自身承载。
+            + (f"可用工具箱（{len(self.registry)} 个，适配器名即工具名）: "
+               f"{', '.join(sorted(self.registry))}\n")
             + f"资产覆盖: {self.eng.assets.summary()}\n"
             f"台账:\n{ledger_digest(self.eng)}\n"
             f"当前 todolist:\n{self.todolist.summary()[:1000]}\n"

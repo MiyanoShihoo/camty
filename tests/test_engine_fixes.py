@@ -1470,3 +1470,23 @@ class TestG5Attribution(unittest.TestCase):
     def test_clean_result_no_attribution(self):
         self.assertEqual(Engine._g5_attribution("200 OK normal page"), {},
                          "干净结果不带归因，避免噪声")
+
+
+class TestPlannerToolCatalog(unittest.TestCase):
+    """BUG-19：工具箱清单必须进规划者提示词——新武器否则不被规划层采纳。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_tool_catalog_in_planner_prompt(self):
+        eng = make_eng(self.tmp)
+        router = MockRouter([_plan(), _plan("done")])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        engine.run()
+        planner_users = [m["content"] for role, msgs in router.calls if role == "decide"
+                         for m in msgs if m.get("role") == "user"]
+        self.assertTrue(any("可用工具箱" in u for u in planner_users),
+                        "规划者提示词应包含工具箱清单")
+        self.assertTrue(any("mock-subfinder" in u for u in planner_users),
+                        "清单应含注册表内的适配器名")
+        eng.close()
