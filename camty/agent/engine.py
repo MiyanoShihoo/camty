@@ -12,6 +12,7 @@ ARTEX 引擎语义的 Camty 落地（单进程线程池实现，无外部依赖�
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import threading
@@ -35,8 +36,12 @@ from camty.tools import ToolUnavailable
 DEFAULT_WORKERS = 4
 UNLIMITED_BUDGET = 10 ** 9  # 无上限哨兵：切片/比较/剩余量算术全部安全
 PER_INTENT_STEPS = 12
-PLAN_TIMEOUT = 150.0    # 规划调用超时：reasoning 模型长 prompt 实测 >45s（onyx-ai 实战校准）
-WORKER_TIMEOUT = 120.0  # worker 单次 LLM 调用超时
+PLAN_TIMEOUT = float(os.environ.get("CAMTY_PLAN_TIMEOUT", "90.0"))
+# 规划调用超时。BUG-20（第十二轮实录）：三候选全挂时 150s/候选让一轮规划尝试
+# 要 ~5.5 分钟、3 次重试吃掉一整个 RUN；健康期实测调用 p50≈26s（十二轮 usage.jsonl
+# 72 调用）。降到 90s = 2× 于 45s 健康基线（reasoning 长 prompt，onyx-ai 校准），
+# 死循环成本省 40%；可用 CAMTY_PLAN_TIMEOUT 环境变量按交战调整。
+WORKER_TIMEOUT = float(os.environ.get("CAMTY_WORKER_TIMEOUT", "120.0"))  # worker 单次 LLM 调用超时
 MAX_PLAN_FAILURES = 3   # 规划连续失败次数 → 降级 pack 确定性模式
 MAX_RESPAWN = 2         # 同一 item 派意图上限（最多派发 MAX_RESPAWN 次）→ 死循环检测
 INFRA_EXTRA_BUDGET = 2  # INFRA-FAIL 项的重臂预算加成（供应商抖动不与战术失败同权）
