@@ -42,7 +42,11 @@ PLAN_TIMEOUT = float(os.environ.get("CAMTY_PLAN_TIMEOUT", "360.0"))
 # 高方差（同规模调用 20s~240s+，网关拥堵时更久），90s/180s 都会把健康的
 # 长尾思考掐死在完成前（网关照常完成并计费、本地超时放弃）。360s 给长尾
 # 留满余量；死循环成本由熔断梯+监督重启兜底。可用 CAMTY_PLAN_TIMEOUT 调。
-WORKER_TIMEOUT = float(os.environ.get("CAMTY_WORKER_TIMEOUT", "120.0"))  # worker 单次 LLM 调用超时
+WORKER_TIMEOUT = float(os.environ.get("CAMTY_WORKER_TIMEOUT", "240.0"))
+# worker 单次 LLM 调用超时。BUG-21 同理：思考模型生成时长高方差，120s 会把
+# 带大工具历史的慢生成（report-result 长总结等）误杀在完成前（第十三轮 T36
+# 实录：worker 两派死于调用未完成）。240s 给长尾留余量；504 类网关故障先于
+# 240s 到达、由池切换接管。
 MAX_PLAN_FAILURES = 3   # 规划连续失败次数 → 降级 pack 确定性模式
 MAX_RESPAWN = 2         # 同一 item 派意图上限（最多派发 MAX_RESPAWN 次）→ 死循环检测
 INFRA_EXTRA_BUDGET = 2  # INFRA-FAIL 项的重臂预算加成（供应商抖动不与战术失败同权）
