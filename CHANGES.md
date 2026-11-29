@@ -623,3 +623,20 @@ blocked（fail-closed）。
   TRUE_SLEEP=0.25 + confirm_rounds=1，目标套件实测 13.5s（预算 <30s）。
 - 全量测试：`python -m pytest tests/ -q` → 433 passed（基线 428 + 新增 5，
   既有测试无失败；tests/test_hygiene.py 盘符/计数守卫绿）。
+
+## R9：BUG-20 规划者超时收敛（第十二轮实录：两波全网中断吃掉 50min 窗口）
+
+- **缺陷**：`PLAN_TIMEOUT=150s` 在三候选池全挂时，一轮规划尝试（3 候选串行）
+  要 ~5.5 分钟，`MAX_PLAN_FAILURES=3` 重试链吃掉 17-28 分钟 = 一整个 RUN 的
+  寿命（第十二轮 RUN-1 全灭实录）。健康期无此问题——单 provider 时代长超时
+  是对的（慢而活的调用应等完），池化后超时成了切换路的阻塞成本。
+- **修法**：150→90s。校准依据：十二轮 usage.jsonl 72 调用，健康期成功调用
+  完成间隔 p50=26s（onyx-ai 时代实测 reasoning 长 prompt >45s）；90s = 2×
+  健康基线，死循环成本省 40%。worker 超时 120s 不变（worker 调用更小、
+  非死循环主导）。两常量改 env 可调（CAMTY_PLAN_TIMEOUT /
+  CAMTY_WORKER_TIMEOUT，沿用 router 的 CAMTY_* 惯例）。
+- **附带遗产（第十二轮知识，种子已带）**：/login 固有 bcrypt 基线
+  1.84-2.67s 淹没 time-blind oracle（5 次武器校准零净延迟，F-001/2/3
+  "命中"系抖动误报）——时间盲注取凭据路线永久关闭；重置令牌链
+  （/forgotpassword 可投递 + exploit server 邮箱可收）为 Stage 1 现行主线。
+- 全量测试：434 passed（引擎 89 项目标测试绿，env 覆盖行为验证过）。
