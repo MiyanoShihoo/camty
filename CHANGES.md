@@ -640,3 +640,28 @@ blocked（fail-closed）。
   "命中"系抖动误报）——时间盲注取凭据路线永久关闭；重置令牌链
   （/forgotpassword 可投递 + exploit server 邮箱可收）为 Stage 1 现行主线。
 - 全量测试：434 passed（引擎 89 项目标测试绿，env 覆盖行为验证过）。
+
+## R10：BUG-21 规划超时按生成上界校准 + 额度词表对齐 ARTEX（第十三轮实录）
+
+- **缺陷（BUG-21，BUG-20 修过头的实证）**：PLAN_TIMEOUT 90s（R9 引入）把健康的
+  规划调用掐死在完成前——思考模型生成完整 JSON 计划的时长高方差（同规模调用
+  20s~240s+，网关拥堵更久），用户网关面板实证"调用完成并计费、本地超时放弃"。
+  180s 实测仍不足（第十三轮 RUN-2/3 双双 >180s 超时）；360s 时代第 3 次尝试
+  成功落地规划（19:49）。
+- **修法**：`PLAN_TIMEOUT` 默认 90→360s（按"生成时长上界"校准，超时预算语义
+  修正为：任何 < 生成上界的预算都会误杀长尾思考调用）；死循环成本由熔断梯
+  （1/5/30min）+ 监督重启兜底。env 可调（CAMTY_PLAN_TIMEOUT）。
+- **额度二分词表对齐 ARTEX provider.go**（IsQuotaExhaustedMessage 完整 markers）：
+  补 quota_exceeded / quota exceeded / quota exhausted / exceeded your current
+  quota / payment required / resource_exhausted（Gemini 语义，继承瞬时限速排除
+  顺序）/ insufficient credit / insufficient balance / 额度不足 / 欠费。
+- **ARTEX 适配度审计（双侧考据对照，13 机制）**：完全适配 9 项（状态机/池退避/
+  熔断梯/transcript 续跑/model_error 重跑/probe 证据锚/WriteCounts/空转 nudge/
+  guard 话术与归因——归因比原版更细）；本轮修复 1 项（额度词表）；有偏差 3 项：
+  ① L1/L2 细粒度重试层无独立实现（curl→urllib 单回退承担；504 类故障的等价
+  动作是 L4 池切，行为等价，P3 观察）；② settlement 收尾轮仅提示词禁探测类
+  工具、ARTEX 为代码级禁用（2 轮 vs 10 轮，P2 硬化建议）；③ compaction 无 LLM
+  上下文压缩（截断式承担：todolist 1000/transcript 100/种子 3000——2h 交战
+  规模下够用，P3）。
+- 全量测试：见提交记录（141 项目标测试绿：platform/artex_port/engine/
+  engine_fixes 四套）。

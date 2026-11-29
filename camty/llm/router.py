@@ -56,13 +56,18 @@ def _is_quota_exhausted(message: str) -> bool:
     只认真额度耗尽类信号（余额/计费/402）；消息里出现 "rate limit"/"rpm"/"tpm"/
     "too many requests" 的是披着 quota 外衣的瞬时限速（ARTEX transientQuotaLimit——
     很多上游把普通限速描述成 quota exceeded），随时间自行恢复、值得在原
-    provider 上退避等待，一律不判为额度耗尽。
+    provider 上退避等待，一律不判为额度耗尽。resource_exhausted（Gemini 语义，
+    可能为真额度也可能为瞬时限速）继承同样的排除顺序。
     """
     low = message.lower()
     if any(word in low for word in ("rate limit", "rpm", "tpm", "too many requests")):
         return False
     return any(marker in low for marker in
-               ("insufficient_quota", "402", "billing", "余额不足", "额度已用完", "balance"))
+               ("insufficient_quota", "quota_exceeded", "quota exceeded",
+                "quota exhausted", "exceeded your current quota", "402",
+                "billing", "payment required", "resource_exhausted",
+                "insufficient credit", "insufficient balance", "balance",
+                "余额不足", "额度不足", "额度已用完", "欠费"))
 
 
 def _is_infra_error(message: str) -> bool:
