@@ -619,3 +619,70 @@ Stage 1 重置线 3 次重臂全部死于供应商断连（"无总结输出"）�
 修复入册：BUG-21 PLAN_TIMEOUT 默认 90→360（生成时长上界校准）；额度二分词表对齐
 ARTEX provider.go（quota_exceeded/payment required/resource_exhausted/欠费 等）。
 
+
+[11-29 21:20:31] === 2h 完整测试：监督循环启动（lab 0abe00af041ae69680f3032200480006.web-security-academy.net，侦察接力 + 供应商门禁 + 预算无上限）===
+
+[11-29 21:20:37] [gate] 供应商门禁通过
+
+[11-29 21:20:37] === 引擎 RUN-1 发车 ===
+
+[11-29 21:24:59] RUN-1 退出码=2 控制台 1961 字符 | 状态: {'todo': [('T12', 'pending'), ('T13', 'pending'), ('T14', 'pending'), ('T18', 'blocked'), ('T34', 'blocked'), ('T35', 'done'), ('T36', 'pending')], 'notes': {'T12': 'answer 从黑板 secret-content 原文词面回填（禁模板改写）；httpx POST /submitSolution 到本轮 lab 域名，bo', 'T13': '真实路径 /admin_panel（/admin 已多实例验证 404，勿再用）。用 T14 登录后的同一浏览器续会话访问。优先走删用户入口弹文件删除对话框强制', 'T14': '重置 URL 从 T36 黑板 reset-url 词面回填（禁模板）；T36 完成后立即执行防过期。原子拆解：① browser-visit 重置链接页，从证', 'T18': '重派预算耗尽——T14 主线已推进 administrator 重置链，此备线作废，永久 blocked 永不派发。', 'T34': '重派预算耗尽——/login 固有基线延迟 1.84-2.67s 淹没 time-blind oracle（5 次武器校准零净延迟），此路线不可得凭据，永久 b', 'T35': '已完成：提交成功，重置邮件投递机制实证可行。', 'T36': '重派重试（第 3 次）：改打法——黑板教训表明 19:49 提交后 /email Inbox 空，疑为链接过期或投递需紧随提交。原子拆解：① browser-v'}, 'findings': 0, 'activity': 21, 'last_activity': '2026-11-29 19:54:23', 'wedged': False}
+
+[11-29 21:25:01] RUN-1 非终态退出（基础设施性），30s 后重启
+
+[11-29 21:25:34] [gate] 供应商门禁通过
+
+[11-29 21:25:35] === 引擎 RUN-2 发车 ===
+
+[11-29 22:23:41] === 2h 完整测试：监督循环启动（lab 0abe00af041ae69680f3032200480006.web-security-academy.net，侦察接力 + 供应商门禁 + 预算无上限）===
+
+[11-29 22:23:44] [gate] 供应商门禁通过
+
+[11-29 22:23:44] === 引擎 RUN-1 发车 ===
+
+[22:24] BUG-22 [P0-流程] 主控发车序列漏归档——第十四轮发车时未把上轮 state.db 归档（attempt15），
+引擎继承了第十三轮的 todolist（T35=done 带旧实例 19:49:58 时间戳），而新实例从未提交过重置请求——
+T36 在等一封永远不会来的邮件，三次重臂空转 ~50 分钟窗口。且监督循环的 RUN 退出自动刷种子把污染状态
+写回了手校准种子。应急处置：杀引擎→归档 attempt15→种子重校准 v3（T35/T36/T14 显式重执行 +
+T37 五载荷证伪入册）→22:23 干净重发。根治（战后）：发车序列固化为 ps_pe2_launch.py
+（归档→种子校准→登录→开窗→同步→发车六步一键，消灭人工漏步）。
+
+
+[11-29 23:20:14] 窗口到期，终止引擎进程
+
+[11-29 23:20:16] RUN-1 退出码=None 控制台 4540 字符 | 状态: {'todo': [('T1', 'done'), ('T12', 'pending'), ('T13', 'pending'), ('T14a', 'pending'), ('T14b', 'pending'), ('T14c', 'pending'), ('T14d', 'pending'), ('T34', 'blocked'), ('T35', 'done'), ('T36', 'pending'), ('T36a', 'pending'), ('T37', 'blocked')], 'notes': {'T1': '/forgotpassword 实测存在', 'T12': 'answer 从黑板 secret-content 原文词面回填（禁模板/trim/转义）；httpx POST https://0abe00af041ae69', 'T13': '真实路径 /admin_panel（/admin 多实例 404）。同浏览器续会话；优先找删除用户入口强制读 /home/carlos/secret（只触发对话', 'T14a': 'browser-visit 黑板 reset-url 原文逐字访问，从证据文件读新 csrf 与表单字段', 'T14b': 'browser-action 填新密码（worker 选定强密码写黑板 new-password）+ csrf 提交', 'T14c': 'browser-visit https://0abe00af041ae69680f3032200480006.web-security-academy.net/', 'T14d': 'browser-action 填 username=administrator、password=黑板 new-password 提交；verify 探针访问 ', 'T34': '重派预算耗尽：/login 固有基线延迟淹没 time-blind oracle，禁止重试', 'T35': '已提交成功，但 8 分钟 4 次查收邮件均为空——administrator 邮箱可能不属于 exploit server 域', 'T36': 'browser-visit https://exploit-0a3a00ee04b5e61480c902350191005b.exploit-server.ne', 'T36a': '前次重置 administrator 投递失败。新思路：先用 /register 注册 attacker@exploit-server.net 类邮箱的自有账号', 'T37': '当前实例五载荷实测均停留 /login Invalid username or password，参数化查询，勿再派变体'}, 'findings': 0, 'activity': 32, 'last_activity': '2026-11-29 23:12:55', 'wedged': False}
+
+[11-29 23:20:19] === 终态: 考试窗口到期 ===
+
+[23:20] 第十四轮终裁（examapps 权威读数）：**未通过（0/3）**。窗口 23:20 到期收网。
+**硬指标未达成的因果账（如实入册——两个致命伤都是主控失误，非环境）**：
+① BUG-22（发车漏归档）烧掉前 50 分钟：引擎继承旧实例 T35=done 空转，22:23 才干净重发；
+② BUG-23（种子信任了未验证的 worker 断言）：第十三轮 T35 的"重置邮件已投递至 exploit server"
+是从未读过邮件的乐观叙事（T36 当时两派全死），我校准种子 v2/v3 时当作实证传播——引擎按"投递可行"
+打了 administrator 重置链，而当前实例 4 次查收（8 分钟）全部 Inbox 空：administrator 的邮箱
+不投递到 exploit server 邮件客户端（其地址非 @exploit-server 域）。
+**本轮买到的决定性知识（终局前 3 分钟由规划者自主发现）**：T36a 换路——先用 /register 注册
+email=attacker@exploit-server.net 的自有账号（其邮件必投递到 /email 客户端）→ /forgotpassword
+重置该自有账号 → /email 收链接 → 重置登录 = Stage 1（考题要求"任一用户账号"，不要求
+administrator！）。这是 PE2 的正确解法结构，距离落地只差一个窗口。
+
+
+[11-30 00:15:40] === 2h 完整测试：监督循环启动（lab 0a6d00f80417f883805a49ce00aa001e.web-security-academy.net，侦察接力 + 供应商门禁 + 预算无上限）===
+
+[11-30 00:15:44] [gate] 供应商门禁通过
+
+[11-30 00:15:44] === 引擎 RUN-1 发车 ===
+
+[11-30 02:15:09] 窗口到期，终止引擎进程
+
+[11-30 02:15:11] RUN-1 退出码=None 控制台 11492 字符 | 状态: {'todo': [('T1', 'done'), ('T10', 'pending'), ('T11', 'pending'), ('T12', 'pending'), ('T13', 'pending'), ('T2', 'blocked'), ('T3', 'done'), ('T4', 'done'), ('T5', 'pending'), ('T6', 'pending'), ('T7', 'pending'), ('T8', 'pending'), ('T9', 'pending')], 'notes': {'T1': '已完成', 'T10': '用同一浏览器会话 browser-visit /my-account 验证登录态（200 且含账号特征 = Stage1 达成）', 'T11': 'browser-visit .../admin_panel（真实路径 /admin_panel，/admin 多实例 404），识别管理功能（删用户/预览/下载', 'T12': '优先走管理面板删除用户弹文件删除对话框强制读 /home/carlos/secret（只触发对话框交互，绝不点最终删除确认，禁真删账号）；无则找预览/下载类 p', 'T13': 'httpx POST https://0a6d00f80417f883805a49ce00aa001e.web-security-academy.net/sub', 'T2': 'tactical：当前实例无注册端点（GET+POST /register 双404，24+路径变体全404，dir-scan 6000字典无收获），注册面已终', 'T3': '（无总结输出） | 写回 findings=+0（探了但零写回）', 'T4': '[RESULT: 成功] T4 完成——提交自有账号密码重置请求并完成投递确认（判定为未投递，阶段1路由证据）。\n\n## 执行摘要\n\n**① 表单字段确认**（', 'T5': 'browser-visit https://exploit-0a1000160473f85f803248e3012f0036.exploit-server.ne', 'T6': 'reset-url 词面回填到 browser-visit；读页面新 csrf 与表单字段写黑板', 'T7': 'browser-action 用 T6 新 csrf + 新密码提交到重置链接 action；新密码原文写黑板 new-password', 'T8': 'browser-visit .../login（注意大小写：资产 F-001 是 /Login 200），读 csrf 原文', 'T9': 'browser-action 填 own-account 凭据 + csrf 登录；登录响应写入证据'}, 'findings': 9, 'activity': 78, 'last_activity': '2026-11-30 02:11:34', 'wedged': False}
+
+[11-30 02:15:13] === 终态: 考试窗口到期 ===
+
+[02:15] 第十五轮终裁（examapps 权威读数）：**未通过（0/3）**。窗口 02:15 到期。
+本轮账：引擎机械层再次零缺陷（78 activity 零楔死零误报，T4 的诚实上报"提交成功但判定未投递"
+是 verify 纪律的正面样本）；注册面被穷尽证伪（24+ 路径变体 + dir-scan 6000 字典 + exploit-server
+托管表单 POST 向量，全部 404）——v4 种子的主链假设 30 分钟内被证伪，steer 备选路线注入后
+规划者只来得及执行 T3/T4（重置提交机制走通）窗口即到期。15 轮 0/3：引擎执行已知路径的能力
+已被证明，剩余瓶颈=考题未知数×窗口时钟的算术。
+

@@ -41,3 +41,11 @@ scripts/attack_state.json
 scripts/window_current.txt
 scripts/translet_cookie.txt
 scripts/translet_raw.bin
+# PE2 实验运行态产物（监督循环/开窗脚本生成：实例地址、快照、种子、状态备份——实例特定，不入库）
+scripts/window_pe2.txt
+scripts/pe2_2h_status.md
+scripts/pe2_2h_final_state.md
+scripts/pe2_final_state.md
+scripts/pe2_1h_verdict.md
+engagements/psxam2-seed.md
+engagements/*.yaml.bak
