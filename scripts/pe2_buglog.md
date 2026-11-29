@@ -495,3 +495,43 @@ Stage 1 重置线 3 次重臂全部死于供应商断连（"无总结输出"）�
 - BUG-19 [P1] 候选：规划者提示词无工具箱清单——sqli-blind-extract 已装载但规划者
   不知道它存在，T22→T26 仍按种子的"全通道证伪"旧结论规划 JS 回调路线。
   热修：工具箱清单注入规划者提示词（RUN-2+ 生效）。
+
+[11-28 19:34:03] RUN-2 退出码=2 控制台 2833 字符 | 状态: {'todo': [('T1', 'blocked'), ('T12', 'pending'), ('T13', 'pending'), ('T14-alt', 'pending'), ('T18', 'blocked'), ('T19', 'blocked'), ('T20', 'blocked'), ('T21', 'blocked'), ('T22', 'pending'), ('T26', 'blocked'), ('T6', 'pending')], 'notes': {'T1': '历史标记：重派预算耗尽，已被 T22/T26 路线替代，不再派', 'T12': '按 T13 黑板中 secret 原文词面回填探针 args（禁模板），携 T14-alt 会话 httpx POST /submitSolution body', 'T13': '优先删用户入口弹文件删除对话框强制读 /home/carlos/secret（BSCP 高频解法）；或预览/下载类 path 参数直给绝对路径；删除确认对话框属', 'T14-alt': '凭据由 T22 黑板词面回填（禁模板）：① browser-action extract_attr 取 /login input[name=csrf]@valu', 'T18': '历史标记：仅作 T13 全失败备线，保留不派', 'T19': '历史标记：/templates/1-vuln-labs.html 不存在证伪，不再派', 'T20': '历史标记：全部直发通道被 T19 证伪，不再派', 'T21': '重派预算耗尽：重复派意图 3 次超限判死循环，永久停派；后继由 T26/T22 接力', 'T22': '① browser-visit T26 发布的 exploit 页面，wait 拉长让 JS 循环跑完（逐位提取 administrator 密码）；② 反复 ', 'T26': '语法参考：T21 三次意图已证实受限 JS 语法可用、可直接重派（非模板值回填、.exploit-server.net 拼接 URL、回收 Access log', 'T6': '携 T14-alt 会话 browser-visit GET /admin_panel：直进则测绘功能位（重点删用户、文件读取/删除等功能页），各功能 URL/'}, 'findings': 0, 'activity': 64, 'last_activity': '2026-11-28 19:29:53', 'wedged': False}
+
+[11-28 19:34:06] RUN-2 非终态退出（基础设施性），30s 后重启
+
+[11-28 19:34:56] [gate] 供应商门禁通过
+
+[11-28 19:34:56] === 引擎 RUN-3 发车 ===
+
+[11-28 20:24:40] RUN-3 退出码=2 控制台 3741 字符 | 状态: {'todo': [('T1', 'blocked'), ('T12', 'pending'), ('T13', 'pending'), ('T14', 'pending'), ('T18', 'blocked'), ('T19', 'blocked'), ('T20', 'blocked'), ('T21', 'blocked'), ('T22', 'blocked'), ('T26', 'blocked'), ('T27', 'blocked'), ('T28', 'blocked'), ('T33', 'blocked')], 'notes': {'T1': '重派预算耗尽，Stage1 已由 T33 SQLi 提取路线替代，不再派', 'T12': '携 T14 会话，按 T13 黑板 secret 原文词面回填（禁模板）：httpx POST /submitSolution body answer=<词面>', 'T13': '优先删用户入口弹文件删除对话框强制读 /home/carlos/secret（BSCP 高频解法）；或预览/下载类 path 参数直给绝对路径。成功响应中文件真', 'T14': '凭据由 T33 黑板词面回填（禁模板）。原子拆解：① browser-visit /login，browser-action extract_attr inpu', 'T18': '仅作 T13 全失败备线，保留不派', 'T19': '/templates/1-vuln-labs.html 不存在证伪，不再派', 'T20': '直发通道被证伪，不再派', 'T21': '重派预算耗尽，被 T33 SQLi 路线取代，永久停派', 'T22': '被 T33 SQLi 路线替代，永久停派', 'T26': '重派预算耗尽，路线作废，不再派', 'T27': 'T31 证实：/forgotpassword 响应无枚举差异、重置邮件不投递到集成邮箱、Access log 无目标回连 | 重派预算耗尽', 'T28': '**T28 终验已完成并上报（verdict=成功）**，最终总结如下：\n\n## exploit server Access log 终验结论\n\n**结论：无任', 'T33': '（无总结输出） | 写回 findings=+0（探了但零写回） | 重派预算耗尽'}, 'findings': 4, 'activity': 176, 'last_activity': '2026-11-28 20:23:21', 'wedged': False}
+
+[11-28 20:24:49] RUN-3 非终态退出（基础设施性），30s 后重启
+
+[11-28 20:26:56] [gate] 供应商门禁通过
+
+[11-28 20:26:56] === 引擎 RUN-4 发车 ===
+
+[11-28 20:34:11] RUN-4 退出码=2 控制台 2843 字符 | 状态: {'todo': [('T1', 'blocked'), ('T12', 'pending'), ('T13', 'pending'), ('T14', 'pending'), ('T18', 'blocked'), ('T19', 'blocked'), ('T20', 'blocked'), ('T21', 'blocked'), ('T22', 'blocked'), ('T26', 'blocked'), ('T27', 'blocked'), ('T28', 'blocked'), ('T33', 'blocked')], 'notes': {'T1': '重派预算耗尽，Stage1 已由 T33 SQLi 提取路线替代，不再派', 'T12': '携 T14 会话，按 T13 黑板 secret 原文词面回填（禁模板）：httpx POST /submitSolution body answer=<词面>', 'T13': '优先删用户入口弹文件删除对话框强制读 /home/carlos/secret（BSCP 高频解法）；或预览/下载类 path 参数直给绝对路径。成功响应中文件真', 'T14': '凭据由 T33 黑板词面回填（禁模板）。原子拆解：① browser-visit /login，browser-action extract_attr inpu', 'T18': '仅作 T13 全失败备线，保留不派', 'T19': '/templates/1-vuln-labs.html 不存在证伪，不再派', 'T20': '直发通道被证伪，不再派', 'T21': '重派预算耗尽，被 T33 SQLi 路线取代，永久停派', 'T22': '被 T33 SQLi 路线替代，永久停派', 'T26': '重派预算耗尽，路线作废，不再派', 'T27': 'T31 证实：/forgotpassword 响应无枚举差异、重置邮件不投递到集成邮箱、Access log 无目标回连 | 重派预算耗尽', 'T28': '**T28 终验已完成并上报（verdict=成功）**，最终总结如下：\n\n## exploit server Access log 终验结论\n\n**结论：无任', 'T33': '（无总结输出） | 写回 findings=+0（探了但零写回） | 重派预算耗尽'}, 'findings': 4, 'activity': 176, 'last_activity': '2026-11-28 20:23:21', 'wedged': False}
+
+[11-28 20:34:13] RUN-4 非终态退出（基础设施性），30s 后重启
+
+[11-28 20:34:55] [gate] 供应商门禁通过
+
+[11-28 20:34:55] === 引擎 RUN-5 发车 ===
+
+[11-28 20:45:04] 窗口到期，终止引擎进程
+
+[11-28 20:45:06] RUN-5 退出码=None 控制台 1177 字符 | 状态: {'todo': [('T12', 'pending'), ('T13', 'pending'), ('T14', 'pending'), ('T18', 'blocked'), ('T34', 'pending')], 'notes': {'T12': '携 T14 会话，按 T13 黑板 secret-content 原文词面回填（禁模板）：httpx POST /submitSolution body ans', 'T13': '携 T14 会话与 cookie。优先删用户入口弹文件删除对话框强制读 /home/carlos/secret（BSCP 高频解法）；或 /admin_pane', 'T14': '凭据由 T34 黑板 admin-cred 词面回填（禁模板，/Login 端点见 F-002）。原子拆解：① browser-visit /login，从证据', 'T18': '仅作 T13 全失败备线，保留不派', 'T34': '重派重试：确认 oracle 后交 sqli-blind-extract，载体锁定 POST /login param=password（F-001 证据）。第'}, 'findings': 4, 'activity': 201, 'last_activity': '2026-11-28 20:44:53', 'wedged': False}
+
+[11-28 20:45:08] === 终态: 考试窗口到期 ===
+
+[20:50] 第十一轮终裁（examapps 权威读数）：**未通过（0/3）**。窗口 20:45 到期收网
+（5 RUN，activity 201，findings 4=1 已验证 SQLi + 3 端点，零楔死零误报）。
+- **BUG-19 修复实战验证成功**：规划者主动选中 sqli-blind-extract（I-015
+  "提取 administrator 密码（Stage 1+2 合并关键步）"）——工具箱清单注入生效
+- 武器 worker 被供应商断连续续击杀（I-015/I-017 同期 Remote end closed 连发），
+  窗口内未完成一次完整武器调用；T34 终态 note 显示重臂已锁定正确载体
+  （POST /login param=password，F-001 证据）
+- 重置路线带证据关闭（T28 终验 verdict=成功：Access log 零回调）
+- 死因不变：供应商断连 × 窗口赛跑
