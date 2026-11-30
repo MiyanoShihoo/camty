@@ -686,3 +686,15 @@ administrator！）。这是 PE2 的正确解法结构，距离落地只差一�
 规划者只来得及执行 T3/T4（重置提交机制走通）窗口即到期。15 轮 0/3：引擎执行已知路径的能力
 已被证明，剩余瓶颈=考题未知数×窗口时钟的算术。
 
+
+[11-30 17:13:18] === 2h 完整测试：监督循环启动（lab 0a2b007a0389d44082889caa0079005d.web-security-academy.net，侦察接力 + 供应商门禁 + 预算无上限）===
+
+[11-30 17:13:21] [gate] 供应商门禁通过
+
+[11-30 17:13:21] === 引擎 RUN-1 发车 ===
+
+[11-30 19:12:44] 窗口到期，终止引擎进程
+
+[11-30 19:12:46] RUN-1 退出码=None 控制台 4799 字符 | 状态: {'todo': [('T1', 'done'), ('T10', 'pending'), ('T11', 'pending'), ('T12', 'exhausted'), ('T13', 'done'), ('T14', 'pending'), ('T15', 'pending'), ('T2', 'done'), ('T5', 'done'), ('T7', 'pending'), ('T8', 'pending')], 'notes': {'T1': '表单 action=POST /forgotpassword，字段 csrf(hidden)+username(text)；csrf 每次 GET 轮换，禁止硬', 'T10': '里程碑。T7=200 则直接用 carlos session 执行；T7=401 则本项被 block，届时重排 depends_on=T15 并把 verif', 'T11': '在 /admin_panel 内枚举管理动作：帖子/用户管理中的预览、下载、删除等带 path/文件名参数功能；目标是能读 /home/carlos/secre', 'T12': '已就位：/exploit 挂载 location 外传版（18:33 STORE，18:51 端到端自测通过）；fetch 字面版已被 WAF 证伪，作废勿再覆', 'T13': '受害者 18:50:25 已触发外传 session 进 /log，Stage 1 达成，无需再投递。', 'T14': '依据 T8 参数名：先 inj-probe 布尔差分，再 sqli-probe 报错/UNION；同时测越权参数（user/role/owner）。认证态是唯一', 'T15': '按 T14 命中方向：SQLi→sqli-exploit/sqli-blind-extract 提 users 表 administrator 凭据（哈希走 h', 'T2': '读取端点=GET /log（200）；/access-log、/access_log 均 404', 'T5': '已完成：受害者 session=Y2mNtKCxP7UOyVD98fLfxL37lt9f1jN4，GET /my-account=200，Your userna', 'T7': 'Cookie 头：session=Y2mNtKCxP7UOyVD98fLfxL37lt9f1jN4（勿带 _lab）。200=已进 Stage 2（carlos', 'T8': '带 carlos session GET /filtered_search：确认 200、抓表单字段名/参数/返回结构、是否有用户列表或搜索回显。产出（参数名、'}, 'findings': 0, 'activity': 112, 'last_activity': '2026-11-30 19:12:05', 'wedged': False}
+
+[11-30 19:12:48] === 终态: 考试窗口到期 ===

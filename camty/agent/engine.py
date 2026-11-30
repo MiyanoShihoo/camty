@@ -402,21 +402,33 @@ class Engine:
         return self._skill_block
 
     def _load_planner_skill(self) -> str:
-        name = str(self.eng.cfg.get("planner_skill") or "").strip()
-        if not name:
+        """planner_skill 支持「,」分隔多技能：逐个加载、独立标注、缺失静默跳过。
+
+        单技能配置保持原语义；多技能时按配置顺序拼接，各技能独立 6000 字符
+        截断（沿用 skill-lookup 的根目录探测）。任一加载失败不阻断交战。
+        """
+        raw = str(self.eng.cfg.get("planner_skill") or "").strip()
+        if not raw:
             return ""
         from camty.adapters.skill_lookup import SkillLookupAdapter
 
-        try:
-            result = SkillLookupAdapter().run({"name": name}, None)
-        except Exception:  # noqa: BLE001 - 方法论加载失败不阻断交战
-            return ""
-        hits = (getattr(result, "data", None) or {}).get("hits") or []
-        body = str(hits[0].get("content", "")) if hits else ""
-        if not body:
-            return ""
-        return (f"\n\n编排方法论技能（{name}，按其纪律执行规划；其中示例按本交战语义映射，"
+        blocks = []
+        for name in [n.strip() for n in raw.split(",") if n.strip()]:
+            try:
+                result = SkillLookupAdapter().run({"name": name}, None)
+            except Exception:  # noqa: BLE001 - 方法论加载失败不阻断交战
+                continue
+            hits = (getattr(result, "data", None) or {}).get("hits") or []
+            body = str(hits[0].get("content", "")) if hits else ""
+            if not body:
+                continue
+            blocks.append(
+                f"技能（{name}，按其纪律执行规划；其中示例按本交战语义映射，"
                 f"不适用部分按最小充分原则跳过）:\n{body}")
+        if not blocks:
+            return ""
+        return ("\n\n方法论技能注入（规划者开局即读，按序执行）:\n"
+                + "\n\n".join(blocks))
 
     def _prior_knowledge_block(self) -> str:
         """侦察接力：上轮实例的攻击面资产 → 规划者/worker 共享上下文。

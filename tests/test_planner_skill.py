@@ -48,8 +48,50 @@ class TestPlannerSkillInjection(unittest.TestCase):
         self.assertTrue(systems, "规划者应至少被调用一次")
         self.assertIn("ORCH_MARKER_X", systems[0],
                       "planner_skill 配置的技能正文应注入规划者 system 提示词")
-        self.assertIn("编排方法论技能", systems[0],
+        self.assertIn("方法论技能注入", systems[0],
+                      "注入块应带总标注")
+        self.assertIn("技能（zskill-orch", systems[0],
                       "注入块应带来源标注（技能名）")
+        eng.close()
+
+    def test_planner_skill_multi_injected(self):
+        """多技能「,」分隔：全部加载、按序拼接、来源独立标注。"""
+        skill_root = Path(self.tmp) / "skills"
+        (skill_root / "zskill-orch").mkdir(parents=True)
+        (skill_root / "zskill-orch" / "SKILL.md").write_text(
+            "# 编排方法论\nORCH_MARKER_X 证据优先。", encoding="utf-8")
+        (skill_root / "zskill-battle").mkdir(parents=True)
+        (skill_root / "zskill-battle" / "SKILL.md").write_text(
+            "# 战斗手册\nBATTLE_MARKER_Y 已测绘端点：/Login。", encoding="utf-8")
+        cfg = self._with_extra_skills(skill_root, {"planner_skill": "zskill-orch, zskill-battle"})
+        eng = make_eng(self.tmp, extra_cfg=cfg)
+        router = MockRouter([_plan(), _plan("done")])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        engine.run()
+        systems = _planner_systems(router)
+        self.assertIn("ORCH_MARKER_X", systems[0], "第一个技能应注入")
+        self.assertIn("BATTLE_MARKER_Y", systems[0], "第二个技能应注入")
+        self.assertLess(systems[0].index("ORCH_MARKER_X"), systems[0].index("BATTLE_MARKER_Y"),
+                        "多技能按配置顺序拼接")
+        self.assertIn("技能（zskill-orch", systems[0])
+        self.assertIn("技能（zskill-battle", systems[0])
+        eng.close()
+
+    def test_planner_skill_multi_partial_missing(self):
+        """多技能中缺失者静默跳过，其余照常注入。"""
+        skill_root = Path(self.tmp) / "skills"
+        (skill_root / "zskill-orch").mkdir(parents=True)
+        (skill_root / "zskill-orch" / "SKILL.md").write_text(
+            "# 编排方法论\nORCH_MARKER_X 证据优先。", encoding="utf-8")
+        cfg = self._with_extra_skills(
+            skill_root, {"planner_skill": "zskill-orch,no-such-skill"})
+        eng = make_eng(self.tmp, extra_cfg=cfg)
+        router = MockRouter([_plan(), _plan("done")])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        engine.run()  # 缺失技能不得抛异常、不得阻断交战
+        systems = _planner_systems(router)
+        self.assertIn("ORCH_MARKER_X", systems[0], "存在的技能应照常注入")
+        self.assertNotIn("no-such-skill", systems[0], "缺失技能不得留标注")
         eng.close()
 
     def test_missing_skill_degrades_silently(self):

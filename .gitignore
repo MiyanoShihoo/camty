@@ -49,3 +49,5 @@ scripts/pe2_final_state.md
 scripts/pe2_1h_verdict.md
 engagements/psxam2-seed.md
 engagements/*.yaml.bak
+scripts/ps_r16_*.txt
+scripts/ps_r16_*.html
