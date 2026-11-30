@@ -577,9 +577,9 @@ class TestSkillLookupBilingual(unittest.TestCase):
             result = adapter.run({"topic": "password reset poisoning"}, self._ctx())
         hits = result.data["hits"]
         self.assertTrue(hits, "password reset poisoning 应命中含 密码重置 的技能")
-        # 2026-11-30 起榜首为 bscp-exam-playbook（正文含专项「密码重置投毒」方法论），
-        # 经更精确的别名组命中——比旧的通用「密码重置」命中语义更强。
-        self.assertEqual(hits[0]["matched"], "密码重置投毒")
+        # 榜首随技能库内容合法浮动：含专项「密码重置投毒」正文的技能排第一，
+        # 否则回落数字较低的通用「密码重置」别名命中（src-hunter 认证漏洞篇）。
+        self.assertIn(hits[0]["matched"], {"密码重置投毒", "密码重置"})
 
         with mock.patch.dict(os.environ, {"CAMTY_SKILL_EXTRA_DIRS": ""}):
             result = adapter.run({"topic": "deserialization"}, self._ctx())

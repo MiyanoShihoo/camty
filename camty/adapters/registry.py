@@ -10,6 +10,11 @@ from camty.adapters.code_audit import CodeAuditAdapter
 from camty.adapters.cred_test import CredTestAdapter
 from camty.adapters.cve_intel import CveIntelAdapter
 from camty.adapters.evidence_search import EvidenceSearchAdapter
+from camty.adapters.exploit_server import (
+    ExploitDeliverAdapter,
+    ExploitLogAdapter,
+    ExploitStoreAdapter,
+)
 from camty.adapters.skill_lookup import SkillLookupAdapter
 from camty.adapters.hashcrack import HashcrackAdapter
 from camty.adapters.fscan import FscanAdapter
@@ -88,6 +93,9 @@ _ADAPTERS: list[ToolAdapter] = [
     C2SessionsAdapter(),
     C2TaskAdapter(),
     C2CollectAdapter(),
+    ExploitStoreAdapter(),
+    ExploitDeliverAdapter(),
+    ExploitLogAdapter(),
     ReportAdapter(),
 ]
 
