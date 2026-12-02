@@ -64,9 +64,11 @@ description: BSCP 练习考场2（examapps）战斗手册。攻击面地图（�
 4. **Stage 2 计分事件：带 admin 会话 GET /admin_panel → 200**——注意**光登录不计分**（第十九轮 14:15 登录成功后平台仍 1/3），必须访问 admin_panel 落地计分
 5. **Stage 3 侦察**（同会话）：/admin_panel 抓全部链接/表单/脚本找文件读取类功能（预览/下载 path/filename/file 参数；练习场惯例：删除用户流程 JS 弹窗会显示 /files/users/<username>/ 类真实路径）→ 读 /home/carlos/secret（直读或按参数形态穿越）→ POST /submitSolution（body: answer=<原文词面>，禁改写禁截断）
 
-## Stage 3 要点
+## Stage 3 要点（第二十轮侦察实证，穿越未打通）
 
-- secret 原文逐字记录（尾部换行/不可见字符都算词面）；提交响应含 correct/true/success 即 Stage 3 达成
+- **admin_panel 无文件读取表单**（8 链接：removeuser?username=X、/filtered_search、/my-account?id=…；removeuser 是罐头响应无路径泄露，勿再碰——也守不删用户纪律）
+- **应用级文件服务端点：`GET /image/<文件名>`**（第二十轮 T6 实测探明）；Stage 3 = 对它做路径穿越读 /home/carlos/secret。第二十轮窗口耗尽前未打通（单/双编码 `../` 系列全 404，nginx off-by-slash / merge_slashes 类变形未及验证）——下一轮从这里继续，先验证 `/image/<正常文件名>` 的 200 基线再打穿越
+- secret 原文逐字记录（尾部换行/不可见字符都算词面）；提交 POST /submitSolution（body: answer=<原文词面>）响应含 correct/true/success 即 Stage 3 达成
 
 ## 知识纪律（BUG-23 教训，最高优先级元规则）
 

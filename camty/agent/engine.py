@@ -96,7 +96,17 @@ PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前�
    探针必须可执行：tool 只能写适配器清单里真实存在的名字（如 browser-visit /
    browser-action / httpx——禁止虚构，"http-request" 这类名字不存在）；
    args 必须是可直接执行的具体值（禁止 "{占位符}" 模板——宁可先侦察出真实
-   端点再回填探针，探针不可执行会被判 blocked）。
+   端点再回填探针，探针不可执行会被判 blocked）。**依赖会话/凭据的探针必须携带
+   该资产**：浏览器探针加 use_session=true + session_name=<与该项 note 里指定
+   worker save_session 的同一个名字>；凭据/令牌类探针用已到手的真实值——探针
+   不带会话会在裸浏览器里撞登录 302，已达成的目标被误判 verify_failed、重派
+   烧尽预算（第十七/十九轮实录）。资产尚不存在（worker 还没产出会话/令牌/原文）
+   的里程碑本轮可不附 verify、note 标"探针待回填"，拿到真实值后下一轮补。
+   **expect 必须是工具真实输出里的字面片段**（引擎做子串匹配，expect in 输出）——
+   写散文条件如"HTTP 200 且页面含 X"永远匹配不上（第二十轮 T3 实录：页面已
+   200 渲染成功仍被判未过）。正确写法示例：探针 browser-visit 页面正文含
+   "Your username is:" → expect 就写 "Your username is:"（只写这八个词，不带
+   任何修饰语）；httpx 响应含 correct:true → expect 写 "correct:true"。
 9. 浏览器多步操作链（重置接管/登录/提交等 3+ 步序列）拆成原子意图：一个意图=
    一个原子动作+验证，中间产物（csrf/token/新密码等）写黑板供下游引用——
    单意图步数越多，中途断连损失越大；原子化让失败只重做单步、产物可复用。

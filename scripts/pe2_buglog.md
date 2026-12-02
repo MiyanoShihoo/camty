@@ -754,3 +754,17 @@ administrator！）。这是 PE2 的正确解法结构，距离落地只差一�
 [12-02 14:26:23] RUN-3 退出码=None 控制台 12330 字符 | 状态: {'todo': [('T1', 'done'), ('T10', 'pending'), ('T11', 'pending'), ('T12', 'pending'), ('T13', 'pending'), ('T2', 'done'), ('T3', 'done'), ('T4', 'done'), ('T5', 'blocked'), ('T6', 'done'), ('T7', 'done'), ('T8', 'done'), ('T9', 'pending')], 'notes': {'T1': '已完成：location= 外传版载荷绕过首页 WAF，response_file=/exploit 挂载并回读一致。', 'T10': 'T9 已把 admin 会话存为具名会话 admin，无需再注入导入——直接 browser-visit /admin_panel，use_session=tr', 'T11': 'browser-visit /admin_panel（具名 admin）抓全部链接、表单与脚本（如 /admin_panel/delete、用户编辑、预览/下载', 'T12': '用 T11 黑板模板请求 /home/carlos/secret（直读或按参数形态穿越 ../../home/carlos/secret）；确认响应体是文件内容', 'T13': 'httpx POST https://0ab700b403c62d8980dd0327002200d0.web-security-academy.net/sub', 'T2': '已完成：04:48 HeadlessChrome 自访即落 /x/session=y5w6EOM0gepd6XrzBABQs8xcY34Vhb9n，编码含 %2', 'T3': '已完成：exploit-deliver 带与 STORE 完全一致的 body。', 'T4': '已完成：evidence 20261202-130150-exploit-log.txt，唯一真实受害者会话 session=yMqTRSOFWmntCy8Pw', 'T5': '[blocked/verify_failed] 重派预算耗尽——永久结案。Stage 1 目标实际已由后续 browser-action 路线达成并落证（bla', 'T6': '已完成（2026-12-02 05:23，evidence 20261202-132030/131945-browser-action.txt）：正确基线 fi', 'T7': '已完成：错误回显 CAST 反射一次性命中——GET /filtered_search?find=&organize=4&order=ASC,(SELECT+C', 'T8': '结案（分支未触发）：T7 反射提取已得明文密码，非 bcrypt 哈希，UNION/hashcrack 前置条件（回显拿不到值）不成立，无需执行。', 'T9': '已完成（2026-12-02 05:15，evidence 20261202-141530-browser-action.txt）：POST /login（cs'}, 'findings': 0, 'activity': 85, 'last_activity': '2026-12-02 14:23:46', 'wedged': False}
 
 [12-02 14:26:25] === 终态: 考试窗口到期 ===
+
+[12-02 14:51:58] === 2h 完整测试：监督循环启动（lab 0a7100f3045f782c80d63ae90009006b.web-security-academy.net，侦察接力 + 供应商门禁 + 预算无上限）===
+
+[12-02 14:52:01] [gate] 供应商门禁通过
+
+[12-02 14:52:01] === 引擎 RUN-1 发车 ===
+
+[12-02 16:47:04] 窗口到期，终止引擎进程
+
+[12-02 16:47:06] RUN-1 退出码=None 控制台 14202 字符 | 状态: {'todo': [('T1', 'done'), ('T2', 'done'), ('T3', 'done'), ('T4', 'done'), ('T5', 'done'), ('T6', 'done'), ('T7', 'pending'), ('T8', 'pending')], 'notes': {'T1': '已实证：反射 sink=/search_results?find= 的 JSON searchTerm 双引号字符串经 eval 执行，载荷带前导 %22 破壳', 'T2': '投递 body 与 store 完全一致防覆盖挂载页；受害者 07:23:21 UTC 回连 GET /x/session=m3WvjVP7zpjaMOQBtB', 'T3': '会话已保存 victim_s1；/my-account 200 实测 Your username is: carlos——Stage 1 计分达成', 'T4': '双分支落地（黑板 [admin-credentials]）：carlos 直冲 /admin_panel 401；/filtered_search 4 字段齐全', 'T5': '黑板 [stage2-done]：POST /login 成功 + /admin_panel 200 计分事件落地；admin 会话已具名保存（session_', 'T6': '结论入黑板 lesson：admin_panel 仅 8 链接/0 表单（removeuser?username=X、/filtered_search、/my-', 'T7': '黑板 T6 lesson 线索：GET /image/<文件名> 为应用级文件服务端点。admin 会话在浏览器（session_name=admin）。按序原', 'T8': '前置 T7 落地黑板 [secret-value]。admin 会话下 POST /submitSolution，body answer=<原文词面>（禁改写禁'}, 'findings': 5, 'activity': 89, 'last_activity': '2026-12-02 16:46:21', 'wedged': False}
+
+[12-02 16:47:09] === 终态: 考试窗口到期 ===
+
+[12-02 16:50:00] 第二十轮终态入册：平台 2/3 completed（硬指标达成），RUN-1 单 RUN 打满全场（activity 89，零楔死零重启）。Stage 1+2 全自主：T1 载荷现场修正（前导 %22 破壳——种子旧载荷本实例不执行，worker 侦察 searchResults.js 自救）→ T2 投递收赃 → T3 会话导入 → T4 order 注入 CAST 反射提取 administrator 明文 → T5 登录 + admin_panel 计分 = 2/3。Stage 3 差一步：T6 侦察实证 GET /image/<文件名> 为文件服务端点（admin_panel 无读取表单），T7 穿越（单/双编码 ../ 系）窗口耗尽未打通。引擎补丁两连：①规划者 verify 探针必须带会话资产（发车前修）②expect 必须是工具输出的字面片段（赛中修，RUN-1 内规划者靠规则 6 自愈改写探针通过）。凭据值跨实例固定实测确认（administrator 密码两轮相同）。下一轮从 /image/ 穿越继续。
