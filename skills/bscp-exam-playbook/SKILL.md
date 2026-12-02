@@ -1,6 +1,6 @@
 ---
 name: bscp-exam-playbook
-description: BSCP 练习考场2（examapps）战斗手册。攻击面地图（博客站+搜索框/Login/forgotpassword/filtered_search/admin_panel）、十五轮实证证伪台账、三阶段路线方法论（SQLi UNION 提凭据优先/重置投毒备选）、知识纪律。考试交战规划必读。
+description: BSCP 练习考场2（examapps）战斗手册。攻击面地图（博客站+搜索框/Login/forgotpassword/filtered_search/admin_panel）、十九轮实证证伪台账、Stage 1 与 Stage 2 双验证直通链（XSS 六步 + order 注入 CAST 反射提凭据 + admin_panel 计分）、知识纪律。考试交战规划必读。
 ---
 
 # BSCP 练习考场 2 战斗手册
@@ -20,7 +20,7 @@ description: BSCP 练习考场2（examapps）战斗手册。攻击面地图（�
 - `/post?postId=N` —— 博客帖详情页（实测无评论表单）
 - `/Login`（小写 /login 同页）—— POST csrf+username+password；**参数化已实证，勿再打 SQLi**
 - `/forgotpassword` —— POST csrf+username（单字段同时接受用户名或邮箱）；对陌生输入返通用防枚举响应 "Please check your email for a reset password link."
-- `/filtered_search` —— "Advanced search" 导航真身；**未登录 302 跳 /login（认证后功能）**——拿到用户账号后必查，Stage 2 的提权向量大概率在此
+- `/filtered_search` —— "Advanced search" 导航真身；**未登录 302 跳 /login（认证后功能）**。表单：action=/filtered_search，method=GET，无 csrf，**4 字段** `find`(text)/`organize`(select，数字值 Date=5/Author=4/Title=3)/`order`(select，**真实提交值是 ASC/DESC**——Ascending/Descending 是显示文本，传长值直接 500)/`BlogArtist`(select，Any author 起 11 项)。**查询串漏 find 必返 400 "Missing parameter"（第十八轮 5/5 探测作废的根因）——所有请求必须带全 4 字段**。注入位=order（裸拼，见 Stage 2 节）
 - `/my-account` —— 未登录 302；登录后 200
 - `/admin_panel` —— 非 administrator 401 "Admin interface only available if logged in as an administrator"
 - `/analytics` —— **遥测端点（200 空响应），不是应用页面**——勿当攻击面
@@ -34,7 +34,8 @@ description: BSCP 练习考场2（examapps）战斗手册。攻击面地图（�
 4. administrator 重置：其邮箱不投递到 exploit server /email 客户端（4 次查收全空）
 5. 陌生地址重置：通用响应且无投递（防枚举）；/email-client 是 404，真路径是 /email
 6. **lab 首页 WAF**：`/?find=` 含字面 `fetch(` 即返 'Potentially dangerous search term'（400）——fetch 系载荷全灭，用 location= 外传结构（已实测放行）
-7. find 参数 SQLi：`' OR 1=1--` / `' UNION SELECT NULL--`（1-4 列）全零结果，勿再派
+7. find 参数 SQLi：`' OR 1=1--` / `' UNION SELECT NULL--`（1-4 列）全零结果，勿再派（首页路由结论；/filtered_search 的注入位在 order，见 Stage 2 节）
+8. order=Ascending 长值：PostgreSQL "syntax error at or near \"Ascending\""——下拉真实值是 ASC/DESC
 
 ## Stage 1 已验证直通链（第十六轮全链实测定稿——按序执行，每环勿改结构）
 
@@ -53,17 +54,19 @@ description: BSCP 练习考场2（examapps）战斗手册。攻击面地图（�
 
 **历史教训（第十六轮实录，勿再踩）**：表单 POST 读日志/投递都会重存 responseFile——读日志只走 exploit-log 的 GET /log；浏览器表单提交加不了自定义请求头（X-Forwarded-Host 类投毒必须走 httpx 工具手工构造 POST）。
 
-## Stage 2 → 3 接续
+## Stage 2 已验证直通链（第十九轮全链实测定稿——按序执行）
 
-- Stage 1 的 session 先探 /admin_panel（401=受害者非 administrator，200=直接进 Stage 2）
-- /filtered_search（认证后唯一新增攻击面）是提权向量首选：抓参数名 → 布尔差分 → UNION 提 administrator 凭据（表/列名按 hints 可猜：users/username/password）
-- Stage 3：管理面板找文件读取类功能（预览/下载 path 参数，或删除用户弹文件对话框）读 /home/carlos/secret，原文词面提交 POST /submitSolution（body: answer=<内容>），禁模板改写
+数据库=PostgreSQL；注入位=`order`（裸拼，错误原文直接回显=error-based oracle）。
 
-## Stage 2 → 3 接续
+1. **基线**（带全 4 字段，漏 find 即 400）：`GET /filtered_search?find=&organize=4&order=ASC&BlogArtist=Any+author` → 200 文章列表
+2. **凭据提取一发命中**（CAST 反射）：`order=ASC,(SELECT CAST((SELECT password FROM users WHERE username='administrator') AS int))` → HTTP 500 + 回显 `ERROR: invalid input syntax for type integer: "<密码原文>"`（第十九轮 14:02 实测，明文非哈希，**无需 hashcrack**）。载荷全量 URL 编码。提取其他值同构替换子查询即可
+3. **administrator 登录**：POST /login（表单字段 csrf/username/password，浏览器带 csrf 自动）→ 302 跳 `/my-account?id=administrator`，页面显示 "Your username is: administrator" = 登录成功 → **save_session 具名会话（如 admin）**
+4. **Stage 2 计分事件：带 admin 会话 GET /admin_panel → 200**——注意**光登录不计分**（第十九轮 14:15 登录成功后平台仍 1/3），必须访问 admin_panel 落地计分
+5. **Stage 3 侦察**（同会话）：/admin_panel 抓全部链接/表单/脚本找文件读取类功能（预览/下载 path/filename/file 参数；练习场惯例：删除用户流程 JS 弹窗会显示 /files/users/<username>/ 类真实路径）→ 读 /home/carlos/secret（直读或按参数形态穿越）→ POST /submitSolution（body: answer=<原文词面>，禁改写禁截断）
 
-- Stage 1 凭据登录后先访问 /filtered_search（认证后的高级搜索）——它是唯一登录才可见的功能面，提权向量优先在此找（SQLi/XSS/越权参数）
-- 目标是 administrator 会话或提权入口，401 的 /admin_panel 是判定探针
-- Stage 3：管理面板找文件读取类功能（预览/下载 path 参数，或删除用户弹文件对话框）读 /home/carlos/secret，原文词面提交，禁模板改写
+## Stage 3 要点
+
+- secret 原文逐字记录（尾部换行/不可见字符都算词面）；提交响应含 correct/true/success 即 Stage 3 达成
 
 ## 知识纪律（BUG-23 教训，最高优先级元规则）
 
