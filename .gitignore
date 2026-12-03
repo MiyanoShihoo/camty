@@ -51,3 +51,5 @@ engagements/psxam2-seed.md
 engagements/*.yaml.bak
 scripts/ps_r16_*.txt
 scripts/ps_r16_*.html
+
+engagements/rootme-seed.md

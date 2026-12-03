@@ -90,6 +90,18 @@ def _is_hard_failure(message: str) -> bool:
             or "401" in low or "403" in low or "404" in low)
 
 
+def _is_cf_signature_ban(message: str) -> bool:
+    """Cloudflare 1010（浏览器签名封禁）——间歇性瞬态，不是硬失败。
+
+    2026-12-03 实录：网关 CF 规则对指纹流量间歇性返回 403 error code 1010，
+    同通道同请求秒级重试即恢复（403/200 交替，直测与池调用双证实）。按 403
+    硬失败处理会让双通道轮流吃 1/5/30 分钟冷却、引擎空转——改判瞬态（连续
+    _BREAKER_SOFT_TRIPS 次才软熔断），换下一候选即可。真实鉴权类 403
+    （无效 key）不含该标记，仍走硬失败路径。
+    """
+    return "error code: 1010" in message.lower()
+
+
 class LLMError(RuntimeError):
     pass
 
@@ -414,6 +426,13 @@ class LLMRouter:
                               f"{self._min_interval:.1f}s）")
                         time.sleep(backoff)
                         continue
+                    if _is_cf_signature_ban(message):
+                        # CF 1010 签名拦截为间歇性瞬态：软熔断 + 换下一候选，
+                        # 勿按 403 硬失败打长冷却（双通道轮流下线会让引擎空转）
+                        self._trip_breaker(cfg.name, message, hard=False)
+                        if len(live) > 1:
+                            print(f"[llm-pool] {cfg.name} CF 签名拦截（1010），按瞬态换下一候选: {exc}")
+                        break  # 换下一候选
                     if _is_hard_failure(message):
                         self._trip_breaker(cfg.name, message, hard=True)
                     elif _is_rate_limit_error(message) or _is_infra_error(message):
