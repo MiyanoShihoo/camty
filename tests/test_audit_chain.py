@@ -140,9 +140,11 @@ class TestSeqContinuity(unittest.TestCase):
                 del lines[1]  # 删中间行
                 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
                 recompute_chain(path)  # 重算后链连贯：旧校验看不到
-                ok, bad = Audit(path).verify()
+                audit = Audit(path)
+                ok, bad = audit.verify()
                 self.assertFalse(ok)  # seq 1,3 出现断层
                 self.assertEqual(bad, 1)
+                self.assertEqual(audit.last_problem, "第 2 行 seq 不连续（3，期望 2）")
 
     def test_seq_monotonic_across_instances(self):
         with no_key():
@@ -330,18 +332,65 @@ class EngagementFixture(unittest.TestCase):
 
     def test_cmd_audit_exit_code_on_truncation(self):
         from camty.cli import cmd_audit
+        from camty.guardrail.audit import verify_file
+        from camty.report import write_docx
+
+        eng = self.eng
+
+        def check_failure(detail, *, index=None):
+            if index is not None:
+                with self.subTest(output="verify_file", detail=detail):
+                    result = verify_file(eng.audit.path, anchors=eng.db.load_audit_anchors())
+                    self.assertEqual(result, (False, index, detail))
+            with self.subTest(output="CLI", detail=detail):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as cm:
+                    cmd_audit(argparse.Namespace(engagement=str(self.cfg_path)))
+                self.assertEqual(cm.exception.code, 1)
+                self.assertEqual(buf.getvalue().splitlines()[0], f"审计链断裂：{detail}（{eng.audit.path}）")
+                self.assertIn("外部锚点存档", buf.getvalue())
+            with self.subTest(output="DOCX", detail=detail):
+                document = mock.MagicMock()
+                with mock.patch.dict("sys.modules", docx=mock.Mock(Document=lambda: document)):
+                    write_docx(eng)
+                self.assertEqual(
+                    document.add_paragraph.call_args.args[0], f"审计链: 断裂：{detail}；完整记录: {eng.audit.path}"
+                )
 
         with no_key():
-            eng = self.eng
             eng.audit.record("a", {"x": 1})
+            entry = eng.audit.entries()[0]
             eng.save_state()
             truncate_tail(eng.audit.path)
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                with self.assertRaises(SystemExit) as cm:
-                    cmd_audit(argparse.Namespace(engagement=str(self.cfg_path)))
-            self.assertEqual(cm.exception.code, 1)
-            self.assertIn("断裂", buf.getvalue())
+            check_failure("锚定条数 1 超出文件实际条数 0（尾部被截断）", index=0)
+            for count in ("synthetic-count", "007", False, -1):
+                with self.subTest(count=count), mock.patch.object(
+                    StateDB, "load_audit_anchors", return_value=[{"count": count}]
+                ):
+                    if count == -1:
+                        check_failure("锚定条数 -1 不能为负数", index=0)
+                    else:
+                        check_failure("锚定条数无效（count 应为整数）", index=0)
+
+            entry["note"] = "synthetic-audit-marker"
+            for blanks in (0, 2):
+                eng.audit.path.write_text("\n" * blanks + json.dumps(entry) + "\n", encoding="utf-8")
+                eng.audit = Audit(eng.audit.path)
+                check_failure(f"第 {blanks + 1} 行内容与 hash 不符（被修改）")
+
+            for seq in ("synthetic-sequence", "007", True, None):
+                with self.subTest(seq=seq), mock.patch.object(StateDB, "load_audit_anchors", return_value=[]):
+                    entry["seq"] = seq
+                    entry["hash"] = _entry_hash({key: value for key, value in entry.items() if key != "hash"})
+                    eng.audit.path.write_text("\n" + json.dumps(entry) + "\n", encoding="utf-8")
+                    eng.audit = Audit(eng.audit.path)
+                    check_failure("第 2 行 seq 应为整数", index=0)
+
+            eng.audit = Audit(eng.audit.path)
+            with mock.patch.object(Audit, "verify", return_value=(False, 0)):
+                check_failure("非空记录下标 0（从 0 起算，物理行号未知）")
+            with mock.patch.object(Audit, "verify", return_value=(False, None)):
+                check_failure("无法确定出错位置")
 
 
 if __name__ == "__main__":

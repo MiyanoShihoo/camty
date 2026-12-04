@@ -9,7 +9,7 @@
 [English](README.en.md) | 简体中文
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/tests-446%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/baseline%20tests-446%20passed-brightgreen)
 ![Adapters](https://img.shields.io/badge/adapters-43-orange)
 ![License](https://img.shields.io/badge/license-Apache%202.0-black)
 
@@ -50,7 +50,7 @@ git clone https://github.com/MiyanoShihoo/camty.git && cd camty
 pip install -r requirements.txt                    # 或 pip install --target vendor <pkg>
 pip install -r requirements-dev.txt                # 测试/CI 依赖（pytest + httpx2），与运行依赖分开安装
 python -m camty keys set main --kind openai --base-url https://api.deepseek.com/v1     --api-key sk-xxx --model-decide deepseek-reasoner   # 配置 LLM（引擎/审批用）
-python -m pytest tests/ -q                         # 446 项自检
+python -m pytest tests/ -q                         # 基线 41c6bcb 的 446 项自检
 ```
 
 支持 Python 3.10–3.13（CI 矩阵在 Ubuntu/Windows 实测）。
@@ -82,7 +82,10 @@ python -m camty report engagements/my-target.yaml --format html   # / docx / src
 python -m camty audit engagements/my-target.yaml                 # 审计哈希链校验（输出 (count, head_hash) 锚点供外部存档）
 ```
 
-**审计防篡改边界**：哈希链本身检测局部编辑（改/删/插任意一条即断链）；`save_state` 与报告生成会自动把 `(count, head_hash)` 锚点写入 `state.db` 用于检测尾部截断；设置环境变量 `CAMTY_AUDIT_KEY` 后条目追加 HMAC-SHA256，可检测"篡改全部记录并重算整条链"。无 key、无锚点时仅能检测局部编辑。
+**审计完整性**
+
+- 哈希链校验记录内容和前后链接。设置 `CAMTY_AUDIT_KEY` 时，验链逐条认证现存记录。可信锚点保存条数和当时的链头哈希。删去整条尾记录后，剩余条数低于锚点条数才会报截尾。
+- 首次打开时若日志缺失，且没有条数大于 0 的锚点，`camty audit` 可显示“审计链完整：0 条记录”。同一 `Audit` 实例同步过非空日志后，若发现文件消失或变短，会在 `last_problem` 中记录原因。文件缺失或截在完整记录边界时，可沿原链头续写。若最后一条非空行无法解析为 JSON 对象，默认抛出 `AuditError` 拒写。显式设置 `CAMTY_AUDIT_RECOVER=1` 后，续写会保留坏行并追加恢复标记。
 
 **面板**：`uvicorn camty.api.app:app --port 8090` → 仪表盘 / 台账 / 资产覆盖力导向图 / 攻击链 / 流量回放 / 探索图 / 审批队列，页头输入框随时注入转向指令（人在环路）。 面板 `/api/*` 需要 Bearer token：设置 `CAMTY_PANEL_TOKEN` 时用指定值，未设置时自动生成随机 token 并打印到 stderr。
 
@@ -107,7 +110,7 @@ curl -X POST localhost:8895/req -H "Content-Type: application/json" \
 - 范围白名单外的目标一律拒绝（含 DNS 解析校验防"形似目标"）
 - 利用级动作必须引用台账已验证发现，否则引擎拒绝执行
 - 破坏性动作规则门 deny（删除类接口/SQL 破坏语句/危险 shell）
-- 全动作审计留痕，哈希链 + seq + 可选 HMAC/锚点防篡改（无 key/锚点时仅能检测局部编辑；有 key/锚点可检测全量重算重写与尾部截断）；测试凭据/会话不进仓库（.gitignore 强制）
+- 各写入进程成功取得同一文件锁时，审计记录会按序追加。取锁失败后仍可写入，并发追加可能导致断链。测试凭据和会话数据应保存在仓库之外。
 
 ## 合规与免责声明
 
@@ -173,7 +176,7 @@ camty/
 ├── packs/                    # 场景包：single-web / ext-web / int-ad（阶段链 + 攻击图）
 ├── playbooks/                # 战术手册：web/（10+ 服务指纹应对）+ ad/（ASREP/Kerberoast/
 │                             #   LAPS/委派/SMB relay）
-├── tests/                    # 446 项测试（31 个套件：引擎/越权/对抗/MITM E2E/破解实测...）
+├── tests/                    # 基线 41c6bcb 有 446 项测试，本分支有 33 个套件
 ├── scripts/                  # 辅助（build_beacon/pack_xor/smoke_browser/fetch_tools/build_dist）
 ├── docs/                     # design.md + c2-design.md（协议与路线）
 ├── engagements/              # 交战配置（demo 模板；真实交战数据被 .gitignore 隔离）

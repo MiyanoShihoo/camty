@@ -22,7 +22,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from camty.llm.vault import HAS_CRYPTO, decrypt_text, encrypt_text
+from camty.llm.vault import decrypt_text, encrypt_text, staged_vault, vault_permissions, vault_save_lock
 
 ROLE_RECON = "recon"
 ROLE_DECIDE = "decide"
@@ -274,7 +274,11 @@ class LLMRouter:
         if not self.vault_path.exists():
             return
         raw = json.loads(self.vault_path.read_text(encoding="utf-8"))
-        if raw.get("encrypted"):
+        if raw.get("encrypted") is False:
+            # encrypt_text 明文兜底的标记 blob（写入时已显式 CAMTY_ALLOW_PLAINTEXT_KEYS=1）：
+            # 正文在 payload 里；不认这种格式的话 opt-in 写进去的密钥重启就读不回来
+            raw = json.loads(raw["payload"])
+        elif raw.get("encrypted"):
             master = os.environ.get("CAMTY_MASTER_KEY", "")
             if not master:
                 raise LLMError("vault 已加密，请设置 CAMTY_MASTER_KEY 环境变量")
@@ -301,25 +305,60 @@ class LLMRouter:
             }
             for name, cfg in self.providers.items()
         }
+        text = json.dumps(data, ensure_ascii=False, indent=2)
         master = os.environ.get("CAMTY_MASTER_KEY", "")
-        was_encrypted = False
-        if self.vault_path.exists():
+        encrypted = False
+        if master:
             try:
-                was_encrypted = json.loads(self.vault_path.read_text(encoding="utf-8")).get("encrypted", False)
-            except (json.JSONDecodeError, OSError):
-                pass
-        if master and HAS_CRYPTO:
-            text = json.dumps(data, ensure_ascii=False, indent=2)
-            blob = encrypt_text(text, master)
-            self.vault_path.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding="utf-8")
-        else:
-            if was_encrypted:
-                raise LLMError("vault 当前是加密的，但未设置 CAMTY_MASTER_KEY，拒绝降级为明文保存")
-            self.vault_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                blob = encrypt_text(text, master)
+            except RuntimeError as exc:
+                raise LLMError(str(exc)) from exc
+            encrypted = blob.get("encrypted") is True
+            text = json.dumps(blob, ensure_ascii=False, indent=2)
+
+        with vault_save_lock(self.vault_path):
+            for attempt in range(3):
+                try:
+                    self._write_vault(text, encrypted=encrypted)
+                    break
+                except PermissionError as exc:
+                    if attempt == 2:
+                        raise LLMError(f"无法保存 {self.vault_path.name}，可能正被其他进程占用或权限不足") from exc
+                    time.sleep(0.2)
+        if not master:
+            print("提示：密钥以明文保存，设置 CAMTY_MASTER_KEY 可加密")
+
+    def _check_plaintext_target(self) -> None:
         try:
-            os.chmod(self.vault_path, 0o600)
-        except OSError:
-            pass
+            raw = json.loads(self.vault_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            try:
+                self.vault_path.lstat()
+            except FileNotFoundError:
+                return
+            raise LLMError("无法读取现有 vault 的保护标记，拒绝明文保存")
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise LLMError("无法解析现有 vault 的保护标记，拒绝明文保存") from exc
+        if not isinstance(raw, dict) or ("encrypted" in raw and raw["encrypted"] is not False):
+            raise LLMError("vault 已加密或保护标记无效，拒绝降级为明文保存")
+
+    def _write_vault(self, text: str, *, encrypted: bool = False) -> None:
+        """调用方持有进程间保存锁，每次替换尝试重新读取目标状态。"""
+        if not encrypted:
+            self._check_plaintext_target()
+        permissions = vault_permissions(self.vault_path)
+        with staged_vault(self.vault_path, permissions) as (fd, tmp_name):
+            with os.fdopen(fd, "w", encoding="utf-8", closefd=False) as stream:
+                if os.name != "nt":
+                    os.fchmod(fd, 0o600)
+                stream.write(text)
+                stream.flush()
+                os.fsync(fd)
+            if vault_permissions(self.vault_path) != permissions:
+                raise LLMError("保存期间 vault 权限发生变化，已取消替换")
+            if not encrypted:
+                self._check_plaintext_target()
+            os.replace(tmp_name, self.vault_path)
 
     def set_provider(self, name: str, kind: str, base_url: str, api_key: str, models: dict) -> ProviderConfig:
         if kind not in KINDS:

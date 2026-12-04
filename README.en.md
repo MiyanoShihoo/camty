@@ -9,7 +9,7 @@
 English | [简体中文](README.md)
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![Tests](https://img.shields.io/badge/tests-446%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/baseline%20tests-446%20passed-brightgreen)
 ![Adapters](https://img.shields.io/badge/adapters-43-orange)
 ![License](https://img.shields.io/badge/license-Apache%202.0-black)
 
@@ -45,7 +45,7 @@ pip install -r requirements.txt                    # or: pip install --target ve
 pip install -r requirements-dev.txt                # test/CI deps (pytest + httpx2), installed separately from runtime deps
 python -m camty keys set main --kind openai --base-url https://api.deepseek.com/v1 \
     --api-key sk-xxx --model-decide deepseek-reasoner   # LLM for engine/approvals
-python -m pytest tests/ -q                         # 446-test self check
+python -m pytest tests/ -q                         # 446-test self check at baseline 41c6bcb
 ```
 
 Camty supports Python 3.10–3.13 (verified by the CI matrix on Ubuntu and Windows).
@@ -77,7 +77,10 @@ python -m camty report engagements/my-target.yaml --format html   # / docx / src
 python -m camty audit engagements/my-target.yaml                 # audit hash-chain check (prints a (count, head_hash) anchor for external archival)
 ```
 
-**Audit tamper-evidence boundary**: the hash chain itself detects local edits (any change/deletion/insertion breaks it); `save_state` and report generation automatically anchor `(count, head_hash)` into `state.db` to detect tail truncation; setting the `CAMTY_AUDIT_KEY` environment variable appends an HMAC-SHA256 to each entry, detecting "rewrite every record and recompute the whole chain". Without a key or anchors, only local edits are detectable.
+**Audit integrity**
+
+- The hash chain checks entry contents and links. With `CAMTY_AUDIT_KEY` set, verification authenticates each remaining entry. A trusted anchor stores the entry count and head hash at that count. Removing whole entries from the end is detectable only when the remaining count falls below an anchored count.
+- If the log is missing on first open and no anchor has a positive count, `camty audit` can report an intact chain with 0 entries. An `Audit` instance that previously synced a nonempty log and later finds it missing or shorter records the reason in `last_problem`. It can append from its previous chain head if the file is missing or was truncated at a complete record boundary. If the last nonblank line cannot be parsed as a JSON object, appending raises `AuditError` by default. Explicit recovery (`CAMTY_AUDIT_RECOVER=1`) preserves the damaged line and appends a recovery marker before the next entry.
 
 **Panel**: `uvicorn camty.api.app:app --port 8090` — dashboard, ledger, force-directed asset coverage, attack chain, traffic replay, exploration graph, approval queue; the header input box injects steering messages at any time (human-in-the-loop). Panel `/api/*` endpoints require a Bearer token: it uses `CAMTY_PANEL_TOKEN` when set, and a random token is generated and printed to stderr otherwise.
 
@@ -102,7 +105,7 @@ curl -X POST localhost:8895/req -H "Content-Type: application/json" \
 - Anything outside the scope whitelist is refused (DNS-resolution checked against look-alike domains)
 - Exploit-grade actions must reference a verified ledger finding or the engine refuses
 - Destructive-action rule gates deny (delete-style endpoints / SQL destruction / dangerous shells)
-- Every action is audit-logged with a hash chain + seq + optional HMAC/anchors for tamper evidence (without a key or anchors only local edits are detectable; with them, full-rewrite-with-recompute and tail truncation are detectable); test credentials/sessions never enter the repo (.gitignore enforced)
+- Audit writers serialize appends when they acquire the same file lock. A writer that cannot acquire the lock may still append, so concurrent writes can break the chain. Keep test credentials and session data out of the repository.
 
 ## Compliance & Disclaimer
 
@@ -167,7 +170,7 @@ camty/
 │   └── deploy/               #   deploy kit (systemd/Caddyfile/env/deploy.sh/selfcheck.sh)
 ├── packs/                    # scenario packs: single-web / ext-web / int-ad
 ├── playbooks/                # tactic playbooks: web/ (10+ service fingerprints) + ad/
-├── tests/                    # 446 tests (31 suites: engine/authz/adversarial/MITM E2E/cracking)
+├── tests/                    # 446 tests (baseline 41c6bcb). This branch has 33 suites.
 ├── scripts/                  # helpers (build_beacon/pack_xor/smoke_browser/fetch_tools/build_dist)
 ├── docs/                     # design.md + c2-design.md (protocol & roadmap)
 ├── engagements/              # engagement configs (demo templates; real data gitignored)
