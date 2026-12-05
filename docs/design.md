@@ -149,7 +149,11 @@ class ToolAdapter(ABC):
   - 域名目标先查白名单，不在名单内则 **DNS 解析后校验 IP 落不落在允许网段**，防"看起来像目标域"的绕过
 - **速率限制**：per-host 最小间隔（令牌桶 M2 精化）
 - **确认流**：`confirm: true` 的步骤（凭据测试、利用执行、横向移动）默认暂停等 operator 确认；`auto_confirm` 仅限测试靶场交战开启
-- **审计**：append-only JSONL，每步动作（工具、参数、结果摘要、证据路径）可回放重建全过程；审计文件缺失或被篡改时拒绝继续运行（M3 加校验和链）
+- **审计**按动作追加 JSONL，记录时间、适配器、按键名脱敏的参数、成败和可为空的备注。各写入进程成功取得同一文件锁时，才会串行核对链尾并追加。取锁失败仍可写入，并发时可能断链。
+  - `camty audit` 校验内容哈希、链指针及记录中已有的序号。设置 `CAMTY_AUDIT_KEY` 后还会逐条认证现存记录。可信锚点保存条数和该位置的链头哈希。若从尾部删除整条记录，剩余条数低于锚点条数才会报截尾。
+  - 初次打开时文件缺失，且没有条数大于 0 的锚点，CLI 可显示“审计链完整：0 条记录”。有正条数锚点时则会报断裂。同一 `Audit` 实例同步过非空文件后，若发现文件消失或变短，会将诊断记入 `last_problem`。文件缺失或截在完整记录边界时，可沿原链头续写。若截断使最后一条非空行无法解析为 JSON 对象，默认抛出 `AuditError` 拒写，续写须显式恢复。
+  - 最后一条非空行无法解析为 JSON 对象时，`Audit` 默认在初始化时报错。设置 `CAMTY_AUDIT_RECOVER=1` 会保留坏行并追加 `audit-recover` 标记，整链校验仍会报告该坏行。
+  - 验链失败时 CLI 以状态码 1 退出。CLI 和 DOCX 显示的断裂位置按非空条目从 0 计数。HTML 只统计可解析的记录，空时显示“无动作记录”。
 
 ## 8. 密钥与模型路由
 
@@ -227,7 +231,7 @@ camty/
 │   ├── cli.py                   # CLI 入口（run / keys / report）
 │   ├── tools.py                 # 外部工具解析（E:\AI tools → PATH）
 │   ├── storage.py               # SQLite 状态与断点
-│   ├── report.py                # 报告引擎（HTML + 复测对比 + report 适配器）
+│   ├── report.py                # HTML、DOCX、SRC Markdown 报告，HTML 复测对比及 report 适配器
 │   ├── llm/
 │   │   ├── router.py            # 多 provider 路由（OpenAI 兼容 + Anthropic）
 │   │   └── vault.py             # fernet 加密（CAMTY_MASTER_KEY）

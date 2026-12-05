@@ -9,6 +9,7 @@ from pathlib import Path
 
 from camty.adapters.base import RunContext, ToolAdapter, ToolResult
 from camty.agent.state import Engagement
+from camty.guardrail.audit import Audit
 
 _STYLE = """
 body{font-family:'Segoe UI',system-ui,sans-serif;margin:2rem;color:#1a1a2e;background:#fafafa}
@@ -276,6 +277,16 @@ class ReportAdapter(ToolAdapter):
         )
 
 
+def audit_failure_detail(audit: Audit, index: int | None) -> str:
+    """优先显示验证器的诊断，缺少诊断时按非空记录下标描述位置。"""
+    problem = getattr(audit, "last_problem", None)
+    if isinstance(problem, str) and problem.strip():
+        return problem
+    if index is None:
+        return "无法确定出错位置"
+    return f"非空记录下标 {index}（从 0 起算，物理行号未知）"
+
+
 def write_docx(eng: Engagement, path: str | Path | None = None) -> str:
     """docx 导出（可选依赖 python-docx）。"""
     from docx import Document
@@ -312,7 +323,7 @@ def write_docx(eng: Engagement, path: str | Path | None = None) -> str:
 
     doc.add_heading("动作审计", level=1)
     ok_chain, bad = eng.audit.verify(anchors=eng.db.load_audit_anchors())
-    chain_desc = "完整（哈希链校验通过）" if ok_chain else f"断裂于第 {bad} 行"
+    chain_desc = "完整（哈希链校验通过）" if ok_chain else f"断裂：{audit_failure_detail(eng.audit, bad)}"
     doc.add_paragraph(f"审计链: {chain_desc}；完整记录: {eng.audit.path}")
     doc.save(str(path))
     eng.anchor_audit()  # 报告生成时锚定审计链（count, head_hash）

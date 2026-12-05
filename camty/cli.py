@@ -14,7 +14,7 @@ from camty.agent.runner import AgentRunner, DeterministicRunner
 from camty.agent.state import Engagement
 from camty.llm.router import KINDS, LLMRouter, ROLES
 from camty.notify import push_findings
-from camty.report import render_compare_html, write_docx, write_report, write_src_md
+from camty.report import audit_failure_detail, render_compare_html, write_docx, write_report, write_src_md
 from camty.traffic import TrafficProxy
 
 
@@ -154,7 +154,7 @@ def cmd_audit(args: argparse.Namespace) -> None:
         if ok:
             print(f"审计链完整：{count} 条记录（{eng.audit.path}）")
         else:
-            print(f"审计链断裂：第 {bad} 行被修改/删除/插入（{eng.audit.path}）")
+            print(f"审计链断裂：{audit_failure_detail(eng.audit, bad)}（{eng.audit.path}）")
         # 当前 (count, head_hash) 供外部安全存档（离线锚点，防 state.db 一并被改）
         print(f"外部锚点存档 (count, head_hash)：({count}, {head})")
         if not ok:
