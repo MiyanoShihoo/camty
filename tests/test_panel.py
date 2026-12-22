@@ -330,15 +330,16 @@ class TestPanelConcurrencyAndLogging(unittest.TestCase):
                 return True
 
         self.eng.save_state = lambda: None  # 测试不落盘
-        with mock.patch.object(self.app_mod, "Engine", _BlockingEngine):
+        with mock.patch.object(self.app_mod, "Engine", _BlockingEngine), \
+                mock.patch("camty.llm.router.LLMRouter", _BlockingEngine):
             results = self._run_concurrent(
                 lambda: self.app_mod.start_engine(self.eng.name, EngineRequest()))
-        try:
-            self.assertEqual(sorted(results),
-                             ["already-running"] * (self.N_CALLERS - 1) + ["started"])
-            self.assertTrue(entered.wait(timeout=5), "引擎应被唯一放行方启动")
-        finally:
-            release.set()
+            try:
+                self.assertEqual(sorted(results),
+                                 ["already-running"] * (self.N_CALLERS - 1) + ["started"])
+                self.assertTrue(entered.wait(timeout=5), "引擎应被唯一放行方启动")
+            finally:
+                release.set()
 
     def test_concurrent_retest_single_entry(self):
         from camty.api.app import RetestRequest

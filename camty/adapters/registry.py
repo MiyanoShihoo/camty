@@ -9,6 +9,7 @@ from camty.adapters.c2 import C2CollectAdapter, C2SessionsAdapter, C2TaskAdapter
 from camty.adapters.code_audit import CodeAuditAdapter
 from camty.adapters.cred_test import CredTestAdapter
 from camty.adapters.cve_intel import CveIntelAdapter
+from camty.adapters.evidence_read import EvidenceReadAdapter
 from camty.adapters.evidence_search import EvidenceSearchAdapter
 from camty.adapters.exploit_server import (
     ExploitDeliverAdapter,
@@ -18,6 +19,7 @@ from camty.adapters.exploit_server import (
 from camty.adapters.skill_lookup import SkillLookupAdapter
 from camty.adapters.hashcrack import HashcrackAdapter
 from camty.adapters.fscan import FscanAdapter
+from camty.adapters.http_request import HttpRequestAdapter
 from camty.adapters.httpx import HttpxAdapter
 from camty.adapters.impacket import (
     AdComputersAdapter,
@@ -35,6 +37,7 @@ from camty.adapters.impacket import (
     TicketerAdapter,
 )
 from camty.adapters.inj_probe import InjProbeAdapter
+from camty.adapters.java_deser import JavaDeserAdapter
 from camty.adapters.mail_code import MailCodeAdapter
 from camty.adapters.osint import OsintAdapter
 from camty.adapters.scopesentry_sync import ScopeSentrySyncAdapter
@@ -53,11 +56,13 @@ from camty.report import ReportAdapter
 _ADAPTERS: list[ToolAdapter] = [
     SubfinderAdapter(),
     HttpxAdapter(),
+    HttpRequestAdapter(),
     NucleiAdapter(),
     SecretScanAdapter(),
     DirScanAdapter(),
     JsReconAdapter(),
     EvidenceSearchAdapter(),
+    EvidenceReadAdapter(),
     SkillLookupAdapter(),
     CveIntelAdapter(),
     HashcrackAdapter(),
@@ -68,6 +73,7 @@ _ADAPTERS: list[ToolAdapter] = [
     SqliExploitAdapter(),
     SqliBlindExtractAdapter(),
     InjProbeAdapter(),
+    JavaDeserAdapter(),
     AuthzProbeAdapter(),
     MailCodeAdapter(),
     ScopeSentrySyncAdapter(),

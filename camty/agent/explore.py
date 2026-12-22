@@ -7,19 +7,28 @@
 
 from __future__ import annotations
 
-import itertools
 import threading
 
 from camty.agent.state import Engagement
 
 NODE_KINDS = ("goal", "intent", "fact", "finding", "hint", "retest")
-_counter = itertools.count(1)
+_counter_value = 0
 _lock = threading.Lock()
 
 
 def _next_id(prefix: str) -> str:
+    global _counter_value
     with _lock:
-        return f"{prefix}-{next(_counter):03d}"
+        _counter_value += 1
+        return f"{prefix}-{_counter_value:03d}"
+
+
+def _seed_counter(min_suffix: int) -> None:
+    """重启续跑：把模块级计数器抬到不低于库中已有节点最大编号，防 ID 复用覆盖。"""
+    global _counter_value
+    with _lock:
+        if min_suffix > _counter_value:
+            _counter_value = min_suffix
 
 
 class ExplorationGraph:
@@ -34,6 +43,13 @@ class ExplorationGraph:
             self._nodes = {n["node_id"]: n for n in state["nodes"]}
             self._edges = state["edges"]
             self._anchors = state["anchors"]
+            max_suffix = 0
+            for nid in self._nodes:
+                tail = str(nid).rsplit("-", 1)[-1]
+                if tail.isdigit():
+                    max_suffix = max(max_suffix, int(tail))
+            if max_suffix:
+                _seed_counter(max_suffix)
             self._loaded = True
 
     def _flush(self) -> None:
@@ -60,6 +76,19 @@ class ExplorationGraph:
         """pending/running/done/blocked。"""
         self.db.update_exploration_status(node_id, status)
         self._flush()
+
+    def reclaim_running(self) -> int:
+        """启动回收僵尸 running 意图：状态回退 pending 供重新认领。"""
+        self._ensure_loaded()
+        reclaimed = 0
+        for node in list(self._nodes.values()):
+            if node["kind"] == "intent" and node["status"] == "running":
+                self.db.update_exploration_status(node["node_id"], "pending")
+                reclaimed += 1
+        if reclaimed:
+            # 强制刷新缓存：后续读取从库重载，避免继续看到旧 running 状态
+            self._flush()
+        return reclaimed
 
     def link(self, src: str, dst: str, relation: str) -> None:
         """血缘边：spawns/derived_from/yields/proves。"""

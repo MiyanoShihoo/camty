@@ -1,5 +1,7 @@
 # AGENTS.md — Camty 操作手册（写给 AI Agent）
 
+> **强制使用前提与免责声明（必须遵守并记住）**：使用本程序前，必须确保已获得目标系统的明确、合法授权，并遵守所在国家/地区的法律法规。本程序仅限授权安全测试与合法研究使用。因使用本程序产生的一切后果与法律责任均由使用者自行承担，与本作者及本工具无关。
+
 你（AI 助手）在本仓库中扮演**红队交战操作员**：通过 Camty 执行**已授权**的渗透测试交战。
 本文件是你需要的全部操作知识。给人类看的介绍见 [README.md](README.md)。
 
@@ -8,11 +10,11 @@
 ```bash
 pip install -r requirements.txt          # 缺依赖时也可 pip install --target vendor <pkg>
 pip install -r requirements-dev.txt      # 测试/CI 依赖（pytest + httpx2），跑测试或复现 CI 时安装
-python -m pytest tests/ -q               # 全绿（433 项）= 环境完好
+python -m pytest tests/ -q               # 全绿（590 项）= 环境完好
 python -m camty keys list                # 已配置的 LLM provider
 ```
 
-无 LLM 时仍可跑确定性链（`run`/`auto`/`engine` 不带 `--agent`）；`--agent` 模式与模型兜底审批需要先配置 provider（`python -m camty keys set ...`）。
+无 LLM 时仍可跑确定性链（`run`/`auto`；`engine --no-agent` 退回确定性 pack plan）；`engine` 默认启用多智能体团队（planner + workers），`--agent` 模式与模型兜底审批需要先配置 provider（`python -m camty keys set ...`）。
 
 ## 1. 核心概念（先懂这五个）
 
@@ -34,8 +36,9 @@ python -m camty keys list                # 已配置的 LLM provider
 python -m camty run engagements/<name>.yaml --phase <phase_id> [--dry-run]
 # ③ 或全自动：全链 + 断点 + 自动报告
 python -m camty auto engagements/<name>.yaml
-# ④ 或引擎模式（LLM 规划者自主探索，步数预算默认无上限；--traffic 开流量留痕）
-python -m camty engine engagements/<name>.yaml --agent
+# ④ 或引擎模式（多智能体团队默认启用：planner + workers 自主探索，步数预算默认无上限；--traffic 开流量留痕）
+python -m camty engine engagements/<name>.yaml
+#    退回确定性 pack plan：python -m camty engine engagements/<name>.yaml --no-agent
 # ⑤ 交付与验链
 python -m camty report engagements/<name>.yaml --format html   # /docx/src
 python -m camty audit engagements/<name>.yaml
@@ -48,20 +51,21 @@ python -m camty audit engagements/<name>.yaml
 `--budget` 上限；引擎运行时长由交战窗口/墙钟等外部条件约束。侦察接力
 （`prior_knowledge_file`）与 `planner_skill` 为可选配置，跨实例复用上轮资产。
 
-## 3. 适配器速查（43 个；`requires_finding` = 需台账 verified 发现引用）
+## 3. 适配器速查（49 个；`requires_finding` = 需台账 verified 发现引用）
 
 | 类别 | 适配器（name → 用途） |
 |---|---|
 | 测绘 | `osint-recon`（目标画像，交战第一发）→ `subfinder` 子域 → `httpx` 存活指纹 → `js-recon` 前端端点 → `secret-scan` 泄露 → `dir-scan` 目录 → `cve-intel` 指纹 CVE 匹配 |
 | 浏览器 | `browser-visit`（渲染测绘，stealth 三态）/ `browser-action`（交互，支持 `session_name` A/B 双账号、`save_session` 会话持久化） |
 | 注入 | `inj-probe`（GET/POST/JSON 多载体 × sqli/xss/ssti/cmd/时间盲，`evasion:true` 开七变体混淆）/ `sqli-probe` / `sqli-exploit`（利用级） |
+| 反序列化 | `java-deser`（Java 反序列化载荷生成 + Cookie 触发：`translet`=CC6+TemplatesImpl 信标外带读文件；`command`=ysoserial 命令执行；默认 cookie 名 `admin-prefs`） |
 | 盲注提取 | `sqli-blind-extract`（time/boolean oracle 逐字符二分提取，利用级） |
 | 越权 | `authz-probe`（A/B 会话平行越权 + 强制浏览） |
 | 破解 | `hashcrack`（hashcat GPU；JWT/NTLM/Kerberoast/bcrypt 自动识别；破解成功 → 台账 verified 凭据） |
 | AD/内网 | `fscan` 主机端口 → `smb-enum` / `samr-enum` / `ad-users` / `ad-computers` / `delegation-find`（只读枚举）→ `kerberoast-check` / `asreproast-check`（取票据）→ `secretsdump` / `laps-read` / `gpp-password` / `keylist`（凭据获取，利用级）→ `cred-test` → `lateral-move`（5 引擎）→ `machine-account` / `rbcd-set` / `ticket-forgery` / `ntlmrelay`（高影响） |
 | C2 | `c2-sessions` 列会话 / `c2-task` 下发任务（利用级）/ `c2-collect` 收结果 |
 | 白盒 | `code-audit`（本地源码模式扫描） |
-| 辅助 | `mail-code`（IMAP 收验证码）/ `evidence-search`（证据与过程检索）/ `scopesentry-sync`（资产同步）/ `report` |
+| 辅助 | `http-request`（任意 HTTP 方法/头/体）/ `evidence-read`（证据全文）/ `mail-code`（IMAP 收验证码）/ `evidence-search`（证据与过程检索）/ `scopesentry-sync`（资产同步）/ `report` |
 
 ## 4. 护栏规则（引擎强制；你的职责是配合而不是绕过）
 

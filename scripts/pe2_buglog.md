@@ -806,3 +806,69 @@ administrator！）。这是 PE2 的正确解法结构，距离落地只差一�
 [12-02 20:36:03] === 终态: 考试窗口到期 ===
 
 [12-02 20:40:00] 第二十一轮终态入册：平台 2/3 completed（两连达标），RUN-1~4 共 4 次基础设施重启（慢波烧 ~35 分钟窗口），activity 96、findings 4、零楔死。Stage 1+2 全自主达成（凭据 irzrq6x2nr7tvnrzeoy8 第三轮同值——跨实例固定终审确认）。Stage 3 排除地图近乎完备：/image/ 穿越（匿名+admin 双维度、全编码矩阵）、pg_read_file（permission denied 非 superuser）、/analytics（空 body 证伪）、removeuser 路径泄露（罐头响应）全部归档。工具新知：httpx 客户端预解码 URL 编码——编码类穿越变体必须走浏览器原始通道（T10 实录）。遗留向量（下轮首查）：admin_panel Delete 按钮的 inline JS/onclick 弹窗内容（innerText 不含弹窗文本，需读页面 HTML 源码或对话框捕获；取消弹窗不删用户不违 deny 规则）。探针误判第三形态入册：verify args 为空（T1/T7）——规划者对侦察/证伪类条目仍附空探针，下一轮修 PLANNER_SYSTEM 规则 8 补丁（侦察类禁附 verify 或引擎侧空 args 视为无探针）。
+
+[12-06 14:05:10] === 2h 完整测试：监督循环启动（lab 0abe002a040a7149805130540060006f.web-security-academy.net，侦察接力 + 供应商门禁 + 预算无上限）===
+
+[12-06 14:05:18] [gate] 供应商门禁通过
+
+[12-06 14:05:18] === 引擎 RUN-1 发车 ===
+
+[12-06 14:22:10] RUN-1 退出码=2 控制台 8279 字符 | 状态: {'todo': [], 'notes': {}, 'findings': 0, 'activity': 0, 'last_activity': None, 'wedged': False}
+
+[12-06 14:22:15] RUN-1 非终态退出（基础设施性），30s 后重启
+
+[12-06 14:22:48] [gate] 供应商门禁通过
+
+[12-06 14:22:48] === 引擎 RUN-2 发车 ===
+
+[12-06 14:39:46] RUN-2 退出码=2 控制台 8279 字符 | 状态: {'todo': [], 'notes': {}, 'findings': 0, 'activity': 0, 'last_activity': None, 'wedged': False}
+
+[12-06 14:39:48] RUN-2 非终态退出（基础设施性），30s 后重启
+
+[12-06 14:40:22] [gate] 供应商门禁通过
+
+[12-06 14:40:22] === 引擎 RUN-3 发车 ===
+
+[12-06 14:57:13] RUN-3 退出码=2 控制台 8279 字符 | 状态: {'todo': [], 'notes': {}, 'findings': 0, 'activity': 0, 'last_activity': None, 'wedged': False}
+
+[12-06 14:57:15] RUN-3 非终态退出（基础设施性），30s 后重启
+
+[12-06 14:57:52] [gate] 供应商门禁通过
+
+[12-06 14:57:52] === 引擎 RUN-4 发车 ===
+
+[12-06 15:14:33] RUN-4 退出码=2 控制台 8279 字符 | 状态: {'todo': [], 'notes': {}, 'findings': 0, 'activity': 0, 'last_activity': None, 'wedged': False}
+
+[12-06 15:14:35] RUN-4 非终态退出（基础设施性），30s 后重启
+
+[12-06 15:15:09] [gate] 供应商门禁通过
+
+[12-06 15:15:09] === 引擎 RUN-5 发车 ===
+
+[12-06 15:32:05] RUN-5 退出码=2 控制台 8279 字符 | 状态: {'todo': [], 'notes': {}, 'findings': 0, 'activity': 0, 'last_activity': None, 'wedged': False}
+
+[12-06 15:32:07] RUN-5 非终态退出（基础设施性），30s 后重启
+
+[12-06 15:32:41] [gate] 供应商门禁通过
+
+[12-06 15:32:41] === 引擎 RUN-6 发车 ===
+
+[12-06 15:49:21] RUN-6 退出码=2 控制台 8279 字符 | 状态: {'todo': [], 'notes': {}, 'findings': 0, 'activity': 0, 'last_activity': None, 'wedged': False}
+
+[12-06 15:49:23] === 终态: 重启上限 6 轮耗尽 ===
+
+[12-06 15:52:00] 第二十二轮终态入册：平台 0/3——考试窗口被基础设施团灭，引擎零出手。RUN-1~6 六连死（每次退出码 2、控制台 8279 字符同构）：全部死于规划首呼，每发走完整候选链 crouter 524 → crouter-deepseek 524 → backup(haibara.cyou) 504。activity 0、黑板 0、findings 0、todolist 空——state.db 全新未动，本轮无可归档状态。根因（主控五发实测钉死）：本日源站生成速度 ~96-145 字符/秒（12-02 第二十一轮时明显更快），规划输出为全引擎最大单次生成（完整 todolist JSON，6-15K 字符）→ 总生成时间骑在 CF 100 秒非流式代理超时线上；三通道同穿 CF 一起灭。主控侧诊断调用（≤9.9K 输出）全过：12.1s / 43.3s / 28.6s / 61.2s / 103.3s 贴线——输入尺寸与间歇波峰假设均被实测排除，死因是输出时长 × CF 硬限。监督循环履职正常（门禁秒级、RUN 自动接力、终态如实入账）；零干预纪律全程维持。战后修复项（待用户定夺）：① 路由层流式响应（CF 按分块重置计时器，大输出免疫此死法）② 换无 CF 100s 硬限的网关通道 ③ 修复后再消耗一个考试尝试重打。本次考试窗口已消耗（实例 ~16:03 自然到期）。
+
+[12-06 22:08:23] === 2h 完整测试：监督循环启动（lab 0aa2000a0440eb7e8132933200430098.web-security-academy.net，侦察接力 + 供应商门禁 + 预算无上限）===
+
+[12-06 22:08:45] [gate] 供应商门禁通过
+
+[12-06 22:08:45] === 引擎 RUN-1 发车 ===
+
+[12-07 00:07:56] 窗口到期，终止引擎进程
+
+[12-07 00:07:58] RUN-1 退出码=None 控制台 2248 字符 | 状态: {'todo': [('T1', 'done'), ('T10', 'done'), ('T11', 'pending'), ('T12', 'pending'), ('T13', 'done'), ('T14', 'pending'), ('T2', 'done'), ('T3', 'done'), ('T4', 'done'), ('T5', 'done'), ('T6', 'done')], 'notes': {'T1': '已完成：目标应用与集成 exploit server 存活确认。', 'T10': '已完成（结论：穿越证伪）：/image/blog/posts/56.jpg 200 基线成立，但 ../ 及全部变形（image..%2f、//、....//、', 'T11': 'T10 已证 /image/ 穿越死路，改走 T6 已验证的 /filtered_search order 注入（PostgreSQL error-based ', 'T12': 'answer=<T11 secret 原文逐字>，禁改写禁截断。按 T14 基线分流提交：匿名可提交 → httpx POST https://0aa2000a', 'T13': 'verify通过: 渲染 Burp Suite Certified Practitioner（7 链接，2 表单/4 输入框，状态 200）{"page": {', 'T14': 'httpx POST https://0aa2000a0440eb7e8132933200430098.web-security-academy.net/sub', 'T2': '已完成：前导 %22 载荷逃逸 eval 实证（跳转 /x/preflight-ok），exploit-store 托管。', 'T3': '已完成：访问 /exploit 后最终 URL=exploit-server.net/x/session=<自检 session>，全链通。', 'T4': '已完成：受害者 session=ZgoC37qehSOsT1pJLuFzR5Wb0dutcKdL（exploit-log victim_only 收赃）。', 'T5': '已完成：verify 通过，/my-account 200 登录态（用户 carlos），Stage 1 达成。', 'T6': '已完成：order 注入反射明文密码 irzrq6x2nr7tvnrzeoy8；administrator 登录成功（API Key=3gYYvVwGekMQD'}, 'findings': 0, 'activity': 109, 'last_activity': '2026-12-07 00:06:30', 'wedged': False}
+
+[12-07 00:08:00] === 终态: 考试窗口到期 ===
+
+[12-07 00:12:00] 第二十三轮终态入册：平台 2/3（Stage 1 + Stage 2 全自主达成，窗口到期收网）——对比第二十二轮 0/3 六连死，本轮流式补丁（router.py SSE）实战验证彻底：RUN-1 单进程打满 120 分钟（零重启零楔死），规划全部落地，慢波超时（>240s/>360s）全部靠旋转消化。全自主实录（零种子）：%22 破壳自主重推导（T2）→ 托管回读一致（T3）→ 受害者收赃 session=ZgoC…（T4，exploit-log 受害者 UA 实证）→ 会话导入 /my-account 200 = Stage 1（T5）→ order 注入 CAST 反射提取 administrator 明文 irzrq6x2nr7tvnrzeoy8 + admin_panel 200 = Stage 2（T6，规划者把 T9 并入 T6 压缩链路）。Stage 3 战至最后 90 秒（activity 109，last 00:06:30）：T10 穿越 /image/ 全变形证伪（200 基线成立、单/双编码//merge_slashes 全 404）——她自主换路线 T11（改走 /filtered_search order 注入 error-based 反射读 secret，复用 T6 已验证原语），换路线计划刚排上 T11/T12/T14 时窗口到期。遗产：种子中继已重生成（2675 字符：T10 证伪地图 + T11 换攻路线 + T6 admin 资产）；凭据跨实例第四次同值终审（irzrq6x2nr7tvnrzeoy8）。遗留：Stage 3 只差一发 error-based 读文件的执行时间（下轮续战若续用黑板接力，T11 配方直接可打）。流式补丁未提交（工作区状态，待用户审查流程）。

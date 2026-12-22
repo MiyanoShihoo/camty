@@ -1,48 +1,31 @@
-# STATE — psxam Stage 3 攻坚(编排台账)
+# STATE — Camty 自主作战能力完善（2026-12-21 审计修复轮）
 
-- 更新: 2026-11-24 21:50
-- 模式: AUTO_FIRST + LITE + RESUME(自 sess_d3ae1a41 重建)
-- 阶段: **ACCEPTED — 练习考试 3/3 通关**
-- 冻结来源: AUTO_FROZEN(非人工批准)
+- 更新: 2026-12-21 10:40
+- 模式: AUTO_FIRST + FULL
+- 阶段: INTEGRATE / VERIFY（代码修复完成并打包；考场引擎运行中）
+- 冻结来源: AUTO_FROZEN（非人工批准）
+- 上一轮归档: docs/agent-orchestrator/archive/
 
-## 最终结果(全有工具证据)
+## 已完成
 
-- **Stage 3 攻破**: 自定义 Java translet + CC6 链, GET /admin 触发 → /x/alive + /x/s?d=solution-ak2SAWpN33p4aSjlZPci5tBgvdV84p3B 双信标命中 exploit server access log → POST /submitSolution answer=<secret> → {"correct":true} → 官方页 "Congratulations — You've passed the practice exam"。
-- 实例: 0ade00ab04db16dd8048035d00b0006f (2h 窗口内完成, 仍有余量)。
-- F-020 入台账, 累计 20 findings。
-- 连带验证: 本实例上 CC6+curl / +wget / +wget --post-file 信标全命中 — exec gadget 实际可用, 上一轮 24 gadget 零信标的"白名单"结论作废。
+1. 三模块实现（A 路由 / B 通用工具 / C 引擎）合入。
+2. 独立评审两路：
+   - review-a-router.md：1 High + 11 Medium（流中异常、error:null、Responses 槽位/completed、Anthropic start input 等）
+   - review-b-engine.md：1 Critical + 2 High + 6 Medium（http-request file:// scheme、evidence-read 二次收缩、异常边界、env 解析等）
+3. 修复子智能体 D/E 完成全部 Critical/High 与主要 Medium（报告见 reports/task-d-fix-review-b.md、task-e-fix-review-a.md）。
+4. 额外修复：browser.py 在 playwright 自带 Chromium 缺失时回退系统 Chrome/Edge（chromium_ready + launch executable_path）。
+5. 全量回归：`python -m pytest tests/ -q` → **532 passed**（2026-12-21，含修复后）；README.md / README.en.md 计数同步为 532；hygiene 3 passed。
+6. 打包：`dist/camty-0.2.0.pyz`（21.3 MB）与 `dist/camty-0.2.0.pyz.zip` 已重新生成并校验（2873 entries，含 __main__.py）。
 
-## 核心打法(本轮 D2 决策)
+## 考场运行（进行中）
 
-纯 JDK translet 载具一次裁决两个未知(CC 在不在、wget 在不在), 且直接完成文件读+外传, 不依赖任何外部二进制。javassist 免 javac 生成(本机纯 JRE), 本地 E2E 验证三条信标路径全通后才烧窗口 — 所有管线错误在窗口外修完。
+- 配置：engagements/bscp_exam_ds_20261221_01.yaml（全新，无旧记录注入）
+- 模型：DeepSeek-V4.1-Flash-1214（vault: keys.deepseek-exam.json，单 provider）
+- 账号：<已脱敏>；入口 PortSwigger BSCP Practice Exam 1
+- 引擎进程：`camty engine ... --agent --workers 4`（后台）；日志 engagements/bscp_exam_ds_20261221_01/engine.log
+- 进展：登录成功（session_name=exam）→ 启动考场 → App 1 `<lab 实例已到期，地址已脱敏>` + exploit server 已记录；T9 App 1 未认证侦察进行中；T4-T6 依赖 T8（objectives 数据源）待 planner 重排。
 
-## 关键物证路径
+## 约束
 
-- 台账: engagements/psxam/state.db(findings=20)、audit.jsonl
-- 载荷生成器: scripts/TransletGen.bsh(免javac)、scripts/ps_translet.py(wrapper, `python ps_translet.py "<EXP-URL>"` 重生成)
-- 总攻: scripts/ps_translet_attack.py(SQLi→admin登录→矩阵触发)、scripts/ps_translet_monitor.py(access log 轮询→解码 secret→自动提交)
-- access log 证据: engagements/psxam/evidence/accesslog_monitor.txt
-- 上一轮遗留疑点(本轮 grill 裁决, 见 DECISIONS.md): "白名单终局"结论已撤销。
-
-## 权威事实(全部有工具证据)
-
-1. Stage 1/2 已确认(XSS eval 链 + SQLi organize_by),Stage 3 未破。
-2. admin-prefs cookie = URL 编码的 base64(gzip(Java 序列化 AdminPrefs));伪造 AdminPrefs → 200,gadget → 500。
-3. 24 gadget(含 CC1-7、CBU1、Jdk7u21 等)× wget 信标 → 全 500、零信标(accesslog_beacon.txt 证实)。
-4. 官方 hints 明确: **ysoserial 是考试预期第三方工具**;出站流量只放行 Collaborator + 集成 exploit server。
-5. r00tpgp 2021 攻略: `ysoserial CC6 'wget --post-file /home/carlos/secret <collab>' | gzip -f | base64 -w0` → URL 编码 → admin-prefs;作者最终 CC6 生效,CC5 有人失败。
-6. Nappi 2025-08 攻略: 同机制(Java Deserialization Scanner + ysoserial + CommonsCollections + Collaborator)。
-7. Java 1.8.0_511 JRE 在手,**javac 无**;utils-bundle.jar(重打包 ysoserial,Kaspersky 规避)可生成 CC5(2088B,aced0005 开头)。
-8. 守护进程(8895)已死;后期脚本走裸 socket,无需守护。
-9. 上一窗口已过期(最后探针 11-24 01:53,现 20:30);考试需从 examapps 重新 START。
-
-## 关键物证路径
-
-- 台账: engagements/psxam/audit.jsonl(2157 行)
-- 攻略: engagements/psxam/evidence/{r00tpgp_archive.txt, nappi_exam1_full.txt, dingyshark_readme.md, hints_full.txt, exam-desc.txt}
-- 工具: tools/utils-bundle.jar(有效)、tools/ysoserial.jar(哈希可能被 Kaspersky 标记)
-- 脚本: scripts/ps_gadget_v2.py、scripts/ps_deser_v2.py(编码变体已测,结果未收)
-
-## 上一轮遗留疑点(本轮 grill 裁决)
-
-- "白名单终局"结论**撤销**: exec 失败(weg 缺失)与类缺失的 500 同构,且官方明确 ysoserial 是预期工具 → sink 未被硬化。
+- 不改 C 盘隐私/系统；不提交 keys*.json / 交战数据；本轮未 git commit。
+- 考场期间主智能体只做监控与审查，不手工对目标进行操作。

@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 
 from camty.adapters.registry import REGISTRY
-from camty.agent.runner import TOOL_RESULT_LIMIT
+from camty.agent.runner import tool_content_json
 from camty.agent.state import Engagement, Finding
 from camty.guardrail.approval import decide_confirm
 from camty.guardrail.rules import check_rules
@@ -240,10 +240,8 @@ class RetestSession:
 
     @staticmethod
     def _content(payload: dict) -> str:
-        text = json.dumps(payload, ensure_ascii=False, default=str)
-        if len(text) > TOOL_RESULT_LIMIT:
-            text = text[:TOOL_RESULT_LIMIT] + "...(截断)"
-        return text
+        # 委托统一截断：超限时收缩/信封化，保持返回值为合法 JSON
+        return tool_content_json(payload)
 
 
 def run_retest(eng: Engagement, router: LLMRouter, finding_id: str,

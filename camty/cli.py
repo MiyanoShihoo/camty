@@ -288,8 +288,9 @@ def main(argv: list[str] | None = None) -> None:
     p_engine = sub.add_parser(
         "engine", help="多 agent 引擎：planner 生成意图 → N worker 并行执行 → 写回双图 → 重规划")
     p_engine.add_argument("engagement", help="交战配置 yaml 路径")
-    p_engine.add_argument("--agent", action="store_true",
-                           help="LLM 规划者（缺省用 pack plan: 段做确定性规划）")
+    p_engine.add_argument(
+        "--agent", action=argparse.BooleanOptionalAction, default=True,
+        help="默认启用多智能体团队（planner + workers）；--no-agent 退回确定性 pack plan")
     p_engine.add_argument("--workers", type=int, default=4, help="并行 worker 数（默认 4）")
     p_engine.add_argument("--budget", type=int, default=None, dest="budget",
                           help="总步数预算（默认无上限；用户明确要求时才设上限）")

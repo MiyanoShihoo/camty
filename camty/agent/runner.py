@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 from camty.adapters.base import ToolResult
@@ -20,8 +22,137 @@ from camty.knowledge.playbooks import PlaybookLibrary
 from camty.llm.router import ROLE_DECIDE, LLMRouter
 from camty.tools import ToolUnavailable
 
-TOOL_RESULT_LIMIT = 2000
+
+def _env_int(name: str, default: int, minimum: int) -> int:
+    """解析整型环境变量：非法/空串回退默认，低于下限夹到 minimum。"""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    text = str(raw).strip()
+    if not text:
+        print(f"[config] 环境变量 {name} 为空，回退默认值 {default}", file=sys.stderr)
+        return default
+    try:
+        value = int(text)
+    except ValueError:
+        print(f"[config] 环境变量 {name}={raw!r} 非法，回退默认值 {default}",
+              file=sys.stderr)
+        return default
+    if value < minimum:
+        print(f"[config] 环境变量 {name}={value} 低于下限 {minimum}，按 {minimum} 处理",
+              file=sys.stderr)
+        return minimum
+    return value
+
+
+TOOL_RESULT_LIMIT = _env_int("CAMTY_TOOL_RESULT_LIMIT", 16000, 200)
 MAX_PARALLEL = 4
+
+# 结构合法截断：单字符串/单列表先收缩，仍超限再降级为信封（保证 json.loads 可解析）
+# 8000 让 browser-visit(MAX_TEXT=6000) 与 evidence-read 默认(8000) 的正文原样返回
+_TRUNC_STRING_LIMIT = 8000
+_TRUNC_LIST_LIMIT = 50
+_TRUNC_HINT = "…[truncated {n} {unit}; use evidence-read with path in evidence]"
+
+
+def _shrink_value(value):
+    """递归收缩长字符串与长列表，保留 JSON 结构与类型。"""
+    if isinstance(value, str):
+        if len(value) > _TRUNC_STRING_LIMIT:
+            dropped = len(value) - _TRUNC_STRING_LIMIT
+            return value[:_TRUNC_STRING_LIMIT] + _TRUNC_HINT.format(
+                n=dropped, unit="chars")
+        return value
+    if isinstance(value, dict):
+        return {key: _shrink_value(val) for key, val in value.items()}
+    if isinstance(value, (list, tuple)):
+        shrunk = [_shrink_value(item) for item in value[:_TRUNC_LIST_LIMIT]]
+        if len(value) > _TRUNC_LIST_LIMIT:
+            shrunk.append(_TRUNC_HINT.format(
+                n=len(value) - _TRUNC_LIST_LIMIT, unit="items"))
+        return shrunk
+    return value
+
+
+def _shrink_payload(payload, original_chars: int):
+    """收缩 payload；发生收缩时附顶层截断标记与原始长度。"""
+    if not isinstance(payload, dict):
+        return _shrink_value(payload)
+    shrunk = _shrink_value(payload)
+    if shrunk != payload:
+        shrunk = dict(shrunk)
+        shrunk["_truncated"] = True
+        shrunk["original_chars"] = original_chars
+    return shrunk
+
+
+def _envelope_json(payload: dict, original_text: str, max_len: int) -> str:
+    """超限兜底：返回可解析信封，尽量把总长度控制在 max_len 内。"""
+    evidence = payload.get("evidence")
+    if evidence is not None:
+        evidence_text = evidence if isinstance(evidence, str) else json.dumps(
+            evidence, ensure_ascii=False, default=str)
+        if len(evidence_text) > 500:
+            evidence = evidence_text[:500]
+    summary = (payload.get("summary") or payload.get("error")
+               or payload.get("message") or "")
+    summary = str(summary)[:500]
+
+    def dump(preview_len: int, summary_text: str, evidence_value) -> str:
+        envelope = {
+            "_truncated": True,
+            "original_chars": len(original_text),
+            "evidence": evidence_value,
+            "hint": "结果已截断；完整内容用 evidence-read 读取 evidence 路径",
+            "summary": summary_text,
+            "preview": original_text[:preview_len],
+        }
+        return json.dumps(envelope, ensure_ascii=False, default=str)
+
+    base = dump(0, summary, evidence)
+    if len(base) > max_len:
+        bound = max(0, max_len // 6)
+        evidence_short = (evidence[:bound] if isinstance(evidence, str)
+                          else evidence)
+        summary = summary[:bound]
+        evidence = evidence_short
+        base = dump(0, summary, evidence)
+    if len(base) > max_len:
+        minimal = json.dumps({"_truncated": True,
+                              "original_chars": len(original_text)},
+                             ensure_ascii=False)
+        if len(minimal) <= max_len:
+            return minimal
+        tiny = json.dumps({"_truncated": True}, ensure_ascii=False)
+        return tiny  # limit 极小：合法 JSON 优先，长度尽量
+
+    # 二分求能放下的最大 preview 长度
+    lo, hi = 0, len(original_text)
+    best = base
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = dump(mid, summary, evidence)
+        if len(candidate) <= max_len:
+            best = candidate
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def tool_content_json(payload: dict, limit: int | None = None) -> str:
+    """序列化工具结果；超限时收缩长字段/降级信封，始终返回合法 JSON。"""
+    max_len = TOOL_RESULT_LIMIT if limit is None else limit
+    original_text = json.dumps(payload, ensure_ascii=False, default=str)
+    if len(original_text) <= max_len:
+        return original_text
+    shrunk = _shrink_payload(payload, len(original_text))
+    shrunk_text = json.dumps(shrunk, ensure_ascii=False, default=str)
+    if len(shrunk_text) <= max_len:
+        return shrunk_text
+    if isinstance(payload, dict):
+        return _envelope_json(payload, original_text, max_len)
+    return _envelope_json({"summary": str(payload)[:200]}, original_text, max_len)
 
 
 def ingest_assets(eng: Engagement, data: dict) -> None:
@@ -247,10 +378,7 @@ class AgentRunner:
         self._injected_playbooks: set[str] = set()
 
     def _tool_content(self, payload: dict) -> str:
-        text = json.dumps(payload, ensure_ascii=False)
-        if len(text) > TOOL_RESULT_LIMIT:
-            text = text[:TOOL_RESULT_LIMIT] + "...(截断，全文见证据文件)"
-        return text
+        return tool_content_json(payload)
 
     def _operator_confirm(self, adapter, args: dict) -> bool:
         proceed, mode, note = decide_confirm(self.eng, adapter, args, self.router)

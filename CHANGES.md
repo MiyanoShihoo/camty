@@ -673,3 +673,11 @@ blocked（fail-closed）。
 - 同机使用新版保存接口的进程在锁内检查现有密钥库的加密状态并完成原子替换。Windows 暂存文件在写入前核对读取权限和强制完整性标签；回归覆盖了正常保存、文件占用后的重试，以及保存失败时保留旧文件、清理本次暂存文件。
 - 中英文 README 和设计文档说明了跨进程追加对文件锁的依赖、HMAC 对现存记录的认证，以及可信锚点可以检测的尾部截断范围。首次打开缺失的审计文件时，如果没有正条数锚点，验链可以返回完整且有 0 条记录。
 - 本分支的 Windows 离线回归覆盖审计、密钥保存、报告和文档：61 个用例与 51 个子场景通过。1 个 POSIX 权限位用例在 Windows 上跳过。
+
+## R12 多智能体团队默认、java-deser 适配器与 verify 探针修复
+
+- 多智能体团队模式默认启用：`camty engine` 的 `--agent` 改为 `BooleanOptionalAction` 默认 `True`，`--no-agent` 退回确定性 pack plan；API `EngineRequest.agent` 默认 `True`。
+- 新增 `java-deser` 适配器（`camty/adapters/java_deser.py` + `camty/adapters/translet_gen.bsh`）：支持 `translet`（CC6+TemplatesImpl 信标外带读文件）与 `command`（ysoserial 命令执行）两种载荷模式，完成 gzip → base64 → URL 编码自检、Cookie 合并、scope 校验、审计与证据落盘。
+- 修复 verify 探针匹配：`_run_verify` 现在同时搜索 summary、`data` 原始字符串值与 JSON 串，并支持去引号/空白的宽松匹配，修复 HTTP JSON 响应体（如 `{"correct":true}`）因引号转义导致 `expect: "correct":true` 永远不命中的问题。
+- 新增测试：`tests/test_java_deser.py`（16 项）、`tests/test_team_default.py`（6 项）及 verify JSON 响应体回归测试。
+- 文档：README/README.en/AGENTS 增加强制授权与免责声明、同步适配器数（49）与测试计数（555）。

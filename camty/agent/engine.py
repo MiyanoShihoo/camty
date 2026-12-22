@@ -23,9 +23,11 @@ from camty.adapters.base import ToolResult
 from camty.adapters.registry import REGISTRY
 from camty.agent.explore import ExplorationGraph, Todolist
 from camty.agent.runner import (
+    _env_int,
     _gate_finding,
     _merge_result,
     TOOL_RESULT_LIMIT,
+    tool_content_json,
 )
 from camty.agent.state import Engagement
 from camty.guardrail.approval import decide_confirm
@@ -35,7 +37,7 @@ from camty.tools import ToolUnavailable
 
 DEFAULT_WORKERS = 4
 UNLIMITED_BUDGET = 10 ** 9  # 无上限哨兵：切片/比较/剩余量算术全部安全
-PER_INTENT_STEPS = 12
+PER_INTENT_STEPS = _env_int("CAMTY_PER_INTENT_STEPS", 12, 1)
 PLAN_TIMEOUT = float(os.environ.get("CAMTY_PLAN_TIMEOUT", "360.0"))
 # 规划调用超时。BUG-20/BUG-21 两轮实录（第十二/十三轮）：超时预算必须按
 # "生成时长上界"校准，不能按输入吞吐——思考模型生成完整 JSON 计划的时长
@@ -43,12 +45,15 @@ PLAN_TIMEOUT = float(os.environ.get("CAMTY_PLAN_TIMEOUT", "360.0"))
 # 长尾思考掐死在完成前（网关照常完成并计费、本地超时放弃）。360s 给长尾
 # 留满余量；死循环成本由熔断梯+监督重启兜底。可用 CAMTY_PLAN_TIMEOUT 调。
 WORKER_TIMEOUT = float(os.environ.get("CAMTY_WORKER_TIMEOUT", "240.0"))
+# worker 上下文压缩：>0 时对发给 LLM 的历史 tool 消息做截断（不改写落盘 transcript），
+# 防止 24 步长意图导致单次 prompt 膨胀到数十万 token 烧光配额/拖慢响应。
+TOOL_MSG_COMPACT_CHARS = int(os.environ.get("CAMTY_TOOL_MSG_CHARS", "0") or 0)
 # worker 单次 LLM 调用超时。BUG-21 同理：思考模型生成时长高方差，120s 会把
 # 带大工具历史的慢生成（report-result 长总结等）误杀在完成前（第十三轮 T36
 # 实录：worker 两派死于调用未完成）。240s 给长尾留余量；504 类网关故障先于
 # 240s 到达、由池切换接管。
 MAX_PLAN_FAILURES = 3   # 规划连续失败次数 → 降级 pack 确定性模式
-MAX_RESPAWN = 2         # 同一 item 派意图上限（最多派发 MAX_RESPAWN 次）→ 死循环检测
+MAX_RESPAWN = _env_int("CAMTY_MAX_RESPAWN", 2, 0)  # 同一 item 派意图上限（最多派发 MAX_RESPAWN 次）→ 死循环检测
 INFRA_EXTRA_BUDGET = 2  # INFRA-FAIL 项的重臂预算加成（供应商抖动不与战术失败同权）
 PRIOR_KNOWLEDGE_LIMIT = 3000  # 侦察接力种子正文上限（规划者+worker 共享注入）
 # R7-A 机制 3/4/6（ARTEX 移植）：收尾轮数 / model_error 重跑 / 空转续跑上限
@@ -94,7 +99,7 @@ PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前�
    browser-visit 用该会话访问 /my-account expect 登录态特征；读文件→expect 响应
    含内容片段；提交→expect correct:true。非里程碑条目不附 verify。
    探针必须可执行：tool 只能写适配器清单里真实存在的名字（如 browser-visit /
-   browser-action / httpx——禁止虚构，"http-request" 这类名字不存在）；
+   browser-action / httpx——禁止虚构，"http-fetch" 这类名字不存在）；
    args 必须是可直接执行的具体值（禁止 "{占位符}" 模板——宁可先侦察出真实
    端点再回填探针，探针不可执行会被判 blocked）。**依赖会话/凭据的探针必须携带
    该资产**：浏览器探针加 use_session=true + session_name=<与该项 note 里指定
@@ -114,6 +119,15 @@ PLANNER_SYSTEM = """你是渗透交战的规划者（planner）。基于当前�
 9. 浏览器多步操作链（重置接管/登录/提交等 3+ 步序列）拆成原子意图：一个意图=
    一个原子动作+验证，中间产物（csrf/token/新密码等）写黑板供下游引用——
    单意图步数越多，中途断连损失越大；原子化让失败只重做单步、产物可复用。
+10. 已完成（done）条目保持原 item_id 与 done，不得改回 pending/blocked 重做；
+    新打法/新任务用新 item_id 新建条目。长利用链（构造→投递→等待受害者→读日志→
+    提交）尽量合并成一条连续意图或 2-3 条串行依赖，不要每步另起一条重复侦察/自测。
+    页面不提供 objective 原文时不要反复派"取 objectives 原文"的意图。
+11. 禁止无新证据的重复：同一目标/同类任务连续 2 次 blocked/exhausted 且无新写回时，
+    换漏洞类别或利用通道（如 DOM XSS/JS 注入、SQLi、文件读取/反序列化/SSRF、权限提升），
+    不要重复派"猜 answer 提交 /submitSolution"或反复读同一页面；提交候选必须有明确来源证据。
+    第三阶段类"读文件"目标优先找服务端文件读取原语（管理后台功能、偏好/序列化 cookie、
+    SSRF 内部服务、数据库/模板读取等），不要在全库文本里搜 answer 字符串。
 
 输出格式：
 {"todolist": [{"item_id": "T1", "title": "枚举子域", "depends_on": [], "status": "pending", "note": "",
@@ -204,6 +218,7 @@ class Engine:
         self.graph = ExplorationGraph(eng)
         self.todolist = Todolist(eng)
         self._claim_lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._steps = 0
         self._plan_failures = 0     # 连续失败计数（降级阈值）
         self._spawn_counts: dict[str, int] = {}   # 死循环检测：item 派发次数
@@ -216,7 +231,30 @@ class Engine:
 
     # ---- 生命周期 ----
 
+    def _bump_steps(self) -> int:
+        with self._state_lock:
+            self._steps += 1
+            return self._steps
+
+    def _claim_model_error_retry(self, item_id: str) -> int | None:
+        """锁内完成 model_error 重试额度的读取-判断-自增，返回本次序号。"""
+        with self._state_lock:
+            if self._steps >= self.max_total_steps:
+                return None
+            current = self._model_error_retries.get(item_id, 0)
+            if current >= MODEL_ERROR_RETRIES:
+                return None
+            self._model_error_retries[item_id] = current + 1
+            return current + 1
+
     def run(self) -> bool:
+        try:
+            reclaimed = self.graph.reclaim_running()
+        except Exception as exc:  # noqa: BLE001 - 回收为 best-effort，失败不阻断启动
+            print(f"[engine] 回收遗留 running 意图失败（继续启动）: {exc}")
+            reclaimed = 0
+        if reclaimed:
+            print(f"[engine] 回收 {reclaimed} 个遗留 running 意图")
         goal = self._ensure_goal()
         budget_text = ("无上限" if self.max_total_steps >= UNLIMITED_BUDGET
                        else f"{self.max_total_steps} 步")
@@ -250,6 +288,8 @@ class Engine:
                     self.router = None
                     print(f"[plan] 规划连续失败 {MAX_PLAN_FAILURES} 次，引擎降级 pack 确定性模式")
                     continue
+                print(f"[engine] 无可推进项（pending={sum(1 for i in self.todolist.items() if i['status'] == 'pending')}，"
+                      f"blocked={sum(1 for i in self.todolist.items() if i['status'] == 'blocked')}），收束")
                 break
             if self._objective_met(goal):
                 pending_items = [i for i in self.todolist.items() if i["status"] == "pending"]
@@ -298,12 +338,20 @@ class Engine:
         for item in self.todolist.ready_items():
             item_id = item["item_id"]
             if item.get("intent_id"):
-                continue
+                node_status = self._intent_node_status(item["intent_id"])
+                if node_status in ("pending", "running"):
+                    continue
+                # 旧意图已终态（done/blocked/exhausted）但规划者把条目重开成
+                # pending——释放派发位，允许重新生成意图（否则 intent_id 永久
+                # 占位、ready 条目被跳过、引擎静默收束）。
+                self._set_item_intent(item_id, None)
+                print(f"[plan] 释放终态意图占位 {item_id}←{item.get('intent_id')}")
             # 死循环检测：派发超预算次（规划者把 blocked/pending 状态来回翻）
             # → 强制封死。count 记的是已派发次数，恰好第 limit 次派发放行
             # （BUG-12：重臂后的合法重派不得被此分支误拦；BUG-14：INFRA-FAIL 项
             # 预算 MAX_RESPAWN + INFRA_EXTRA_BUDGET——供应商抖动不与战术失败同权）
-            count = self._spawn_counts.get(item_id, 0)
+            with self._state_lock:
+                count = self._spawn_counts.get(item_id, 0)
             limit = MAX_RESPAWN + (INFRA_EXTRA_BUDGET
                                    if "INFRA-FAIL" in (item.get("note") or "") else 0)
             if count > limit:
@@ -315,7 +363,8 @@ class Engine:
             self.graph.link(goal["node_id"], intent_id, "spawns")
             self.todolist.mark(item_id, "pending", note=item.get("note", ""))
             self._set_item_intent(item_id, intent_id)
-            self._spawn_counts[item_id] = count + 1
+            with self._state_lock:
+                self._spawn_counts[item_id] = count + 1
             spawned += 1
             print(f"[plan] 派意图 {intent_id}: {item['title']}")
         return spawned
@@ -369,12 +418,20 @@ class Engine:
             if not item_id or not title:
                 continue
             prev = existing.get(item_id, {})
+            intent_id = prev.get("intent_id")
+            # 规划者重开条目（改标题/状态回到 pending）时旧意图若已终态就释放
+            # 派发位，避免 intent_id 永久占位把条目踢出 _plan_round。
+            if intent_id and (title != prev.get("title")
+                              or str(item.get("status", prev.get("status", "pending"))) == "pending"):
+                node_status = self._intent_node_status(intent_id)
+                if node_status not in ("pending", "running"):
+                    intent_id = None
             merged.append({
                 "item_id": item_id,
                 "title": title,
                 "depends_on": [str(d) for d in item.get("depends_on") or []],
                 "status": str(item.get("status", prev.get("status", "pending"))),
-                "intent_id": prev.get("intent_id"),
+                "intent_id": intent_id,
                 "note": str(item.get("note", prev.get("note", ""))),
                 # BUG-17：verify 探针透传——规划者输出优先，缺失沿用旧值
                 # （worker 自报成功后引擎按探针复验，探针在重派轮间持续生效）
@@ -391,9 +448,19 @@ class Engine:
         # R7-A 机制 2：exhausted 与 blocked 同守（撞预算≠完成，同样不得翻案）。
         for item in merged:
             prev = existing.get(item["item_id"], {})
+            # 规划者不得把已完成（done）的同名条目翻回 pending/blocked——重启/重规划
+            # 时保留 worker 已取得的完成状态（否则同一步骤会被反复重做，且旧 intent_id
+            # 占位会让条目被跳过）。需要新打法时用新 item_id 新建条目。
+            if (prev.get("status") == "done" and item["status"] != "done"
+                    and item["title"] == prev.get("title")):
+                item["status"] = "done"
+                item["intent_id"] = prev.get("intent_id")
+                item["note"] = prev.get("note") or item.get("note", "")
+            with self._state_lock:
+                rearmed = self._rearm_counts.get(item["item_id"], 0)
             rearmed_pending = (prev.get("status") == "pending"
                                and not prev.get("intent_id")
-                               and self._rearm_counts.get(item["item_id"], 0) > 0)
+                               and rearmed > 0)
             if item["status"] == "done" and (prev.get("status") in ("blocked", "exhausted")
                                              or rearmed_pending):
                 item["status"] = prev.get("status") or "blocked"
@@ -508,8 +575,9 @@ class Engine:
             if item["status"] not in ("blocked", "exhausted") or item.get("intent_id"):
                 continue
             item_id = item["item_id"]
-            dispatches = self._spawn_counts.get(item_id, 0)
-            rearms = self._rearm_counts.get(item_id, 0)
+            with self._state_lock:
+                dispatches = self._spawn_counts.get(item_id, 0)
+                rearms = self._rearm_counts.get(item_id, 0)
             limit = MAX_RESPAWN + (INFRA_EXTRA_BUDGET
                                    if "INFRA-FAIL" in (item.get("note") or "") else 0)
             if dispatches >= limit:
@@ -520,7 +588,8 @@ class Engine:
                 continue
             if rearms >= dispatches:
                 continue  # 乒乓守卫：重臂必须先兑现成一次真实派发
-            self._rearm_counts[item_id] = rearms + 1
+            with self._state_lock:
+                self._rearm_counts[item_id] = rearms + 1
             self.todolist.mark(item_id, "pending",
                                note=f"重派重试（第 {dispatches + 1} 次尝试）: "
                                     f"{(item.get('note') or '')[:150]}")
@@ -528,12 +597,22 @@ class Engine:
             rearmed += 1
         return rearmed
 
-    def _set_item_intent(self, item_id: str, intent_id: str) -> None:
+    def _set_item_intent(self, item_id: str, intent_id: str | None) -> None:
         items = self.todolist.items()
         for item in items:
             if item["item_id"] == item_id:
                 item["intent_id"] = intent_id
         self.todolist.replace(items)
+
+    def _intent_node_status(self, node_id: str) -> str | None:
+        """探索图中意图节点的状态；节点不存在返回 None。"""
+        try:
+            for node in self.graph.nodes():
+                if node.get("node_id") == node_id:
+                    return node.get("status")
+        except Exception:  # noqa: BLE001 - 读图失败按未知处理（保守不释放）
+            return "pending"
+        return None
 
     # ---- 执行 ----
 
@@ -585,14 +664,13 @@ class Engine:
                 # 机制 4（ARTEX engine.go:1027-1045）：model_error ≠ 任务失败——
                 # 供应商/网络类异常原地重跑（transcript 机制保证续作不重头），
                 # 重跑不建新意图节点；计数 per item 跨重臂轮持续，重臂兜底在后
-                if (item_id and _is_infra_error(exc)
-                        and self._model_error_retries.get(item_id, 0) < MODEL_ERROR_RETRIES
-                        and self._steps < self.max_total_steps):
-                    self._model_error_retries[item_id] = \
-                        self._model_error_retries.get(item_id, 0) + 1
+                retry_no = None
+                if item_id and _is_infra_error(exc):
+                    retry_no = self._claim_model_error_retry(item_id)
+                if retry_no is not None:
                     print(f"[worker] {node_id} model_error 收场"
                           f"（{str(exc)[:80]}），{MODEL_ERROR_BACKOFF:.0f}s 后原地重跑"
-                          f"（{self._model_error_retries[item_id]}/{MODEL_ERROR_RETRIES}）")
+                          f"（{retry_no}/{MODEL_ERROR_RETRIES}）")
                     time.sleep(MODEL_ERROR_BACKOFF)
                     continue
                 self.graph.set_status(node_id, "blocked")
@@ -737,9 +815,9 @@ class Engine:
                 return False, f"审批拒绝: {note}", "completed"
         runner = DeterministicRunner(self.eng, self.registry)
         result = runner._run_single(step)
-        self._steps += 1
+        step_no = self._bump_steps()
         digest = f"{adapter_name}: {result['summary']}"
-        self.graph.trace(node_id, self._steps, adapter_name,
+        self.graph.trace(node_id, step_no, adapter_name,
                          args, digest, result.get("evidence"))
         return True, digest, "completed"
 
@@ -808,6 +886,9 @@ class Engine:
             worker_system += f"\n{blackboard}\n"
         if constraints:
             worker_system += f"\n{constraints}\n"
+        mission = str((self.eng.cfg.get("objective") or {}).get("mission", ""))
+        if mission:
+            worker_system += f"\n任务全文（含凭据与最终目标，必须遵守）:\n{mission[:1500]}\n"
         worker_system += self._prior_knowledge_block()
         messages = [{"role": "system", "content": worker_system}]
         # 机制 1：Resume——prior 非空则 [system] + prior + "继续执行。"（替代
@@ -918,7 +999,7 @@ class Engine:
         reported = None
         real_delta = 0
         for tc in resp["tool_calls"]:
-            self._steps += 1
+            self._bump_steps()
             args = tc.get("arguments") or {}
             if tc.get("name") == "report-result":
                 # BUG-11：上报拦截——不执行工具、不计 real_calls（纯叙事上报不算产出）
@@ -951,9 +1032,23 @@ class Engine:
         整个意图打成 blocked（实验实录：I-005 首枪未发即死于 120s 超时）。
         """
         last_exc: Exception | None = None
+        send_messages = messages
+        if TOOL_MSG_COMPACT_CHARS > 0:
+            send_messages = []
+            for m in messages:
+                if (isinstance(m, dict) and m.get("role") == "tool"
+                        and isinstance(m.get("content"), str)
+                        and len(m["content"]) > TOOL_MSG_COMPACT_CHARS):
+                    m2 = dict(m)
+                    m2["content"] = (m["content"][:TOOL_MSG_COMPACT_CHARS]
+                                     + f"\n...[历史工具结果压缩：省略 {len(m['content']) - TOOL_MSG_COMPACT_CHARS} 字符，"
+                                       "完整内容用 evidence-read 读对应 evidence 文件]")
+                    send_messages.append(m2)
+                else:
+                    send_messages.append(m)
         for attempt in range(2):
             try:
-                return self.router.chat(ROLE_DECIDE, messages, tools, timeout=WORKER_TIMEOUT)
+                return self.router.chat(ROLE_DECIDE, send_messages, tools, timeout=WORKER_TIMEOUT)
             except Exception as exc:  # noqa: BLE001 - 二次失败才上抛
                 last_exc = exc
                 if attempt == 0:
@@ -1081,11 +1176,42 @@ class Engine:
             self.eng.audit.record(f"verify:{item_id}", args, ok=False,
                                   note=f"verify 探针异常: {exc}")
             return False, f"verify 探针异常: {exc}"
-        digest = result.summary + json.dumps(result.data or {}, ensure_ascii=False,
-                                             default=str)
+        digest = self._verify_search_text(result)
         ok = expect in digest
+        if not ok:
+            # 宽松匹配：去引号与空白后比较。HTTP 适配器响应体在 data["body"]，
+            # 规划者常把 expect 写成 correct:true / "correct":true 两种形态，
+            # 而原始响应是 {"correct":true}——只做 JSON 串子串匹配必然落空。
+            compact_expect = re.sub(r'["\s]', "", expect)
+            compact_digest = re.sub(r'["\s]', "", digest)
+            ok = bool(compact_expect) and compact_expect in compact_digest
         self.eng.audit.record(f"verify:{item_id}", args, ok=ok, note=digest[:200])
         return ok, f"verify{'通过' if ok else '未过'}: {digest[:200]}"
+
+    @staticmethod
+    def _verify_search_text(result) -> str:
+        """verify 探针搜索文本：summary + data 原始字符串值 + JSON 串。
+
+        不能只做 json.dumps(data)：HTTP 适配器的响应体放在 data["body"] 字符串里，
+        json.dumps 会把其中的引号转义（{"correct":true} → {\\"correct\\":true}），
+        导致 expect="\\"correct\\":true" 永远匹配不上。因此同时拼接 data 中所有
+        原始字符串值（递归）与 JSON 串。
+        """
+        parts = [result.summary or ""]
+
+        def add(value) -> None:
+            if isinstance(value, str):
+                parts.append(value)
+            elif isinstance(value, dict):
+                for v in value.values():
+                    add(v)
+            elif isinstance(value, (list, tuple)):
+                for v in value:
+                    add(v)
+
+        add(result.data or {})
+        parts.append(json.dumps(result.data or {}, ensure_ascii=False, default=str))
+        return "\n".join(parts)
 
     @staticmethod
     def _evaluate_result(reported: str | None, digest_parts: list) -> bool:
@@ -1124,10 +1250,7 @@ class Engine:
 
     @staticmethod
     def _tool_content_json(payload: dict) -> str:
-        text = json.dumps(payload, ensure_ascii=False, default=str)
-        if len(text) > TOOL_RESULT_LIMIT:
-            text = text[:TOOL_RESULT_LIMIT] + "...(截断，全文见证据文件)"
-        return text
+        return tool_content_json(payload)
 
     def _print_summary(self) -> None:
         cov = self.eng.assets.coverage()

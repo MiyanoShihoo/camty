@@ -12,9 +12,16 @@ BUG-09（标记验证 fail-closed）、BUG-10（规划者翻案守卫）、BUG-1
 探针通过；fail-closed：规格无效/工具不可用/异常/expect 落空一律判失败）。
 """
 
+import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from camty.adapters.base import RunContext, ToolAdapter, ToolResult
@@ -29,6 +36,7 @@ from camty.agent.engine import (
     _is_infra_error,
 )
 from camty.agent.explore import ExplorationGraph, Todolist
+from camty.agent.runner import TOOL_RESULT_LIMIT, tool_content_json
 from camty.storage import StateDB
 from tests.test_artex_port import build_registry, make_eng
 
@@ -748,6 +756,25 @@ class TestVerifyProbe(unittest.TestCase):
                       "探针结论进 note 供规划者看见")
         self.assertEqual(probe.calls, [{"url": "/my-account"}],
                          "探针必须按规格 args 真实调用工具")
+        eng.close()
+
+    def test_verify_matches_json_body_with_quotes(self):
+        """(a2) HTTP 适配器 JSON 响应体：expect 带引号或不带引号都能命中。
+
+        HTTP 适配器把响应体放在 data["body"] 字符串里；旧实现只对 json.dumps(data)
+        做子串匹配，引号会被转义成 \\"，导致 expect='"correct":true' 永远匹配不上
+        原始响应 {"correct":true}（本轮 BSCP 考场 T7 实录）。
+        """
+        eng = make_eng(self.tmp)
+        probe = _ProbeAdapter(summary="POST /submitSolution -> 200 (16 chars)",
+                              data={"status": 200, "body": '{"correct":true}'})
+        engine = Engine(eng, router=None,
+                        registry={**build_registry(), "mock-probe": probe})
+        for expect in ('"correct":true', "correct:true"):
+            item = {"item_id": "T1", "title": "提交答案", "verify": {
+                "tool": "mock-probe", "args": {"x": 1}, "expect": expect}}
+            ok, note = engine._run_verify(item)
+            self.assertTrue(ok, f"expect={expect!r} 应命中原始响应体: {note}")
         eng.close()
 
     def test_narrative_success_fails_probe_is_blocked(self):
@@ -1489,4 +1516,240 @@ class TestPlannerToolCatalog(unittest.TestCase):
                         "规划者提示词应包含工具箱清单")
         self.assertTrue(any("mock-subfinder" in u for u in planner_users),
                         "清单应含注册表内的适配器名")
+        eng.close()
+
+
+# ---------------------------------------------------------------------------
+# C 批次：工具结果结构合法截断 / 僵尸 running 意图回收 / 预算可配与并发安全
+# ---------------------------------------------------------------------------
+
+
+class TestToolResultTruncation(unittest.TestCase):
+    """C1：超长工具结果必须返回合法 JSON（旧实现切 JSON 中间，worker 解析必败）。"""
+
+    def test_short_payload_roundtrip(self):
+        payload = {"summary": "ok", "data": {"a": 1}, "evidence": "ev/1.txt"}
+        out = tool_content_json(payload)
+        self.assertEqual(json.loads(out), payload)
+        self.assertEqual(out, json.dumps(payload, ensure_ascii=False, default=str))
+
+    def test_default_limit_is_configurable_constant(self):
+        if "CAMTY_TOOL_RESULT_LIMIT" not in os.environ:
+            self.assertEqual(TOOL_RESULT_LIMIT, 16000,
+                             "默认截断上限应提升到 16000 并可由 CAMTY_TOOL_RESULT_LIMIT 配置")
+
+    def test_overlong_payload_shrinks_to_valid_json(self):
+        payload = {
+            "summary": "x" * 50000,
+            "evidence": "ev/big.txt",
+            "data": {"html": "<div>" * 10000, "items": ["y" * 5000] * 100},
+        }
+        out = tool_content_json(payload, limit=4000)
+        self.assertLessEqual(len(out), 4000, "输出长度必须受控")
+        parsed = json.loads(out)
+        self.assertIsInstance(parsed, dict)
+        self.assertEqual(parsed.get("evidence"), "ev/big.txt",
+                         "evidence 路径保留，提示 worker 用 evidence-read 读全文")
+        self.assertIn("evidence-read", out)
+        self.assertIn("truncated", out)
+
+    def test_envelope_when_shrink_still_over_limit(self):
+        payload = {"summary": "s" * 5000, "evidence": "ev/e.txt",
+                   "data": {"k": "v" * 5000}}
+        out = tool_content_json(payload, limit=400)
+        self.assertLessEqual(len(out), 400)
+        parsed = json.loads(out)
+        self.assertTrue(parsed["_truncated"], "收缩后仍超限必须返回带 _truncated 标记的信封")
+        self.assertEqual(parsed["original_chars"],
+                         len(json.dumps(payload, ensure_ascii=False, default=str)))
+        self.assertEqual(parsed["evidence"], "ev/e.txt")
+        self.assertIn("summary", parsed)
+        self.assertIn("preview", parsed)
+
+    def test_tiny_limit_still_valid_json(self):
+        out = tool_content_json({"summary": "z" * 100}, limit=30)
+        parsed = json.loads(out)
+        self.assertTrue(parsed["_truncated"])
+
+    def test_8000_char_text_not_second_truncated(self):
+        payload = {
+            "summary": "读取 big.txt 字符 0-8000/20000",
+            "data": {"path": "ev/big.txt", "text": "A" * 8000,
+                     "offset": 0, "limit": 8000},
+            "evidence": "ev/big.txt",
+        }
+        out = tool_content_json(payload)
+        parsed = json.loads(out)
+        self.assertEqual(len(parsed["data"]["text"]), 8000)
+        self.assertNotIn("_truncated", parsed,
+                         "evidence-read 默认 8000 正文必须原样返回")
+
+    def test_over_16000_payload_still_valid_json(self):
+        payload = {
+            "summary": "s",
+            "data": {"a": "A" * 9000, "b": "B" * 9000, "c": "C" * 9000},
+            "evidence": "ev/huge.txt",
+        }
+        out = tool_content_json(payload)
+        self.assertLessEqual(len(out), TOOL_RESULT_LIMIT)
+        parsed = json.loads(out)
+        self.assertIsInstance(parsed, dict)
+        self.assertTrue(parsed.get("_truncated"))
+
+
+class TestReclaimRunningIntents(unittest.TestCase):
+    """C2：启动回收僵尸 running 意图回 pending，可被 _drain_workers 重新认领。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_reclaim_running_returns_pending(self):
+        eng = make_eng(self.tmp)
+        graph = ExplorationGraph(eng)
+        node_id = graph.add_node("intent", "僵尸意图")
+        graph.set_status(node_id, "running")
+        self.assertEqual(graph.reclaim_running(), 1)
+        self.assertEqual([n["node_id"] for n in graph.intents_pending()],
+                         [node_id], "回收后同实例缓存必须刷新为 pending")
+        reloaded = ExplorationGraph(eng)
+        nodes = {n["node_id"]: n for n in reloaded.graph()["nodes"]}
+        self.assertEqual(nodes[node_id]["status"], "pending")
+        self.assertEqual(reloaded.reclaim_running(), 0, "无 running 节点时返回 0")
+        eng.close()
+
+    def test_engine_run_reclaims_and_executes(self):
+        eng = make_eng(self.tmp)
+        graph = ExplorationGraph(eng)
+        node_id = graph.add_node(
+            "intent", "僵尸意图",
+            payload={"item_id": "T1", "title": "僵尸意图", "note": ""})
+        graph.set_status(node_id, "running")
+        Todolist(eng).replace([{
+            "item_id": "T1", "title": "僵尸意图", "depends_on": [],
+            "status": "pending", "intent_id": node_id}])
+        router = MockRouter([
+            _plan(),                                  # 规划 1：T1 已有 intent_id → 不重派
+            _tool_call("c1"),                         # 回收后的意图被 worker 认领执行
+            _report_call("c2", "成功", "回收后完成"),
+            _summary("完成"),
+            _plan("done"),                            # 备用收束轮
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertTrue(engine.run())
+        self.assertIn("回收 1 个遗留 running 意图", buf.getvalue())
+        intents = _intents(eng)
+        self.assertEqual(len(intents), 1, "回收后复用原意图节点，不重派新意图")
+        self.assertEqual(intents[0]["node_id"], node_id)
+        self.assertEqual(intents[0]["status"], "done")
+        self.assertEqual(_items(eng)["T1"]["status"], "done")
+        eng.close()
+
+    def test_engine_run_continues_when_reclaim_fails(self):
+        eng = make_eng(self.tmp)
+        router = MockRouter([
+            _plan(),
+            _tool_call("c1"),
+            _report_call("c2", "成功", "回收失败后仍完成"),
+            _summary("完成"),
+            _plan("done"),
+        ])
+        engine = Engine(eng, router=router, registry=build_registry(), n_workers=2)
+        buf = io.StringIO()
+        with mock.patch.object(ExplorationGraph, "reclaim_running",
+                               side_effect=RuntimeError("db locked")):
+            with redirect_stdout(buf):
+                self.assertTrue(engine.run())
+        self.assertIn("回收遗留 running 意图失败", buf.getvalue())
+        self.assertEqual(_items(eng)["T1"]["status"], "done")
+        eng.close()
+
+
+class TestConfigurableBudgetConstants(unittest.TestCase):
+    """C3：PER_INTENT_STEPS / MAX_RESPAWN 支持环境变量，默认语义保持 12/2。"""
+
+    def test_defaults_preserved(self):
+        if "CAMTY_PER_INTENT_STEPS" not in os.environ:
+            self.assertEqual(PER_INTENT_STEPS, 12)
+        if "CAMTY_MAX_RESPAWN" not in os.environ:
+            self.assertEqual(MAX_RESPAWN, 2)
+
+    def _run_env_probe(self, overrides: dict) -> subprocess.CompletedProcess:
+        root = Path(__file__).resolve().parent.parent
+        env = dict(os.environ)
+        env.update(overrides)
+        code = (
+            "import camty.agent.runner as r; import camty.agent.engine as e; "
+            "print(r.TOOL_RESULT_LIMIT, e.PER_INTENT_STEPS, e.MAX_RESPAWN)")
+        return subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True,
+            timeout=60, cwd=root, env=env)
+
+    def test_invalid_env_values_fall_back_without_crash(self):
+        proc = self._run_env_probe({
+            "CAMTY_TOOL_RESULT_LIMIT": "abc",
+            "CAMTY_PER_INTENT_STEPS": "",
+            "CAMTY_MAX_RESPAWN": "xyz",
+        })
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "16000 12 2")
+        self.assertIn("回退默认值", proc.stderr)
+
+    def test_below_minimum_env_values_clamped(self):
+        proc = self._run_env_probe({
+            "CAMTY_TOOL_RESULT_LIMIT": "0",
+            "CAMTY_PER_INTENT_STEPS": "-5",
+            "CAMTY_MAX_RESPAWN": "-3",
+        })
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "200 1 0")
+
+    def test_planner_prompt_uses_really_missing_tool_example(self):
+        from camty.agent.engine import PLANNER_SYSTEM
+
+        self.assertIn('"http-fetch" 这类名字不存在', PLANNER_SYSTEM)
+        self.assertNotIn('"http-request" 这类名字不存在', PLANNER_SYSTEM)
+
+
+class TestEngineStateLock(unittest.TestCase):
+    """C3：_steps / _model_error_retries 并发访问加锁不丢计数。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def test_concurrent_bump_steps(self):
+        eng = make_eng(self.tmp)
+        engine = Engine(eng, router=None, registry=build_registry())
+        threads = [
+            threading.Thread(target=lambda: [engine._bump_steps() for _ in range(100)])
+            for _ in range(8)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(engine._steps, 800, "8 线程各 100 次自增必须恰好等于 800")
+        eng.close()
+
+    def test_model_error_retry_claim_bounded_concurrently(self):
+        eng = make_eng(self.tmp)
+        engine = Engine(eng, router=None, registry=build_registry())
+        results = []
+        results_lock = threading.Lock()
+
+        def claim():
+            value = engine._claim_model_error_retry("T1")
+            with results_lock:
+                results.append(value)
+
+        threads = [threading.Thread(target=claim) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        successes = sorted(v for v in results if v is not None)
+        self.assertEqual(successes, list(range(1, MODEL_ERROR_RETRIES + 1)),
+                         "重试额度判断-自增必须原子，只有 MODEL_ERROR_RETRIES 次成功")
+        self.assertEqual(engine._model_error_retries["T1"], MODEL_ERROR_RETRIES)
         eng.close()

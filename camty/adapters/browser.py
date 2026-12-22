@@ -11,6 +11,7 @@ browser-action：动作序列执行（goto/fill/click/press/wait/screenshot/extr
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -102,11 +103,33 @@ def _playwright():
     return sync_playwright()
 
 
+def _browser_executable(p) -> str | None:
+    """解析可启动的浏览器可执行文件：env 覆盖 > playwright 自带 > 系统 Chrome/Edge。"""
+    override = os.environ.get("CAMTY_BROWSER_EXE", "").strip()
+    if override and Path(override).is_file():
+        return override
+    try:
+        exe = p.chromium.executable_path
+        if exe and Path(exe).is_file():
+            return str(exe)
+    except Exception:  # noqa: BLE001 - 假体/缺属性
+        pass
+    candidates = []
+    for env_key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        base = os.environ.get(env_key)
+        if base:
+            candidates.append(Path(base) / "Google/Chrome/Application/chrome.exe")
+            candidates.append(Path(base) / "Microsoft/Edge/Application/msedge.exe")
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
 def chromium_ready() -> bool:
     try:
         with _playwright() as p:
-            exe = p.chromium.executable_path
-            return bool(exe) and Path(exe).exists()
+            return _browser_executable(p) is not None
     except Exception:  # noqa: BLE001 - 缺浏览器/驱动都视为不可用
         return False
 
@@ -304,9 +327,12 @@ class BrowserVisitAdapter(ToolAdapter):
         with _BROWSER_SEM:  # 并发内存护栏：超出上限排队
             with _playwright() as p:
                 extra_args, ignore_args = _launch_args(args.get("stealth", "auto"))
-                browser = p.chromium.launch(
-                    headless=bool(args.get("headless", True)),
-                    args=extra_args, ignore_default_args=ignore_args)
+                launch_kwargs = {"headless": bool(args.get("headless", True)),
+                                 "args": extra_args, "ignore_default_args": ignore_args}
+                exe = _browser_executable(p)
+                if exe:
+                    launch_kwargs["executable_path"] = exe
+                browser = p.chromium.launch(**launch_kwargs)
                 try:
                     context = _new_context(browser, args, ctx)
                     page = context.new_page()
@@ -427,9 +453,12 @@ class BrowserActionAdapter(ToolAdapter):
         with _BROWSER_SEM:  # 并发内存护栏：超出上限排队
             with _playwright() as p:
                 extra_args, ignore_args = _launch_args(args.get("stealth", "auto"))
-                browser = p.chromium.launch(
-                    headless=bool(args.get("headless", True)),
-                    args=extra_args, ignore_default_args=ignore_args)
+                launch_kwargs = {"headless": bool(args.get("headless", True)),
+                                 "args": extra_args, "ignore_default_args": ignore_args}
+                exe = _browser_executable(p)
+                if exe:
+                    launch_kwargs["executable_path"] = exe
+                browser = p.chromium.launch(**launch_kwargs)
                 try:
                     context = _new_context(browser, args, ctx)
                     page = context.new_page()

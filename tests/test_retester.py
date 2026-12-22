@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -163,6 +164,16 @@ class TestRetester(unittest.TestCase):
         result = RetestSession(eng, router, self.registry).run("F-001")
         self.assertTrue(result["evidence"], "证据文件路径应非空")
         self.assertTrue(Path(result["evidence"]).exists())
+
+    def test_content_truncation_stays_valid_json(self):
+        out = RetestSession._content({
+            "summary": "s" * 50000,
+            "data": {"text": "A" * 50000},
+        })
+        parsed = json.loads(out)
+        self.assertIsInstance(parsed, dict)
+        self.assertTrue(parsed.get("_truncated"),
+                        "超长复测工具结果必须返回合法 JSON 截断结构")
 
 
 class TestRetestCLI(unittest.TestCase):

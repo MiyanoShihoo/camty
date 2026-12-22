@@ -6,6 +6,7 @@ js-recon 适配器跑一次带 mock analyze_site 的完整 run()（真实 Scope/
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import threading
@@ -14,6 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 from camty.adapters.base import RunContext
+from camty.adapters.evidence_read import EvidenceReadAdapter
+from camty.adapters.http_request import HttpRequestAdapter
 from camty.adapters.browser import BrowserActionAdapter, BrowserVisitAdapter, chromium_ready
 from camty.adapters.impacket import (
     ASREP_HASH_RE,
@@ -441,6 +444,344 @@ system($_GET['c']);
         _merge_result(eng, result)
         self.assertFalse(added[0]["verified"])
         self.assertTrue(added[1]["verified"])
+
+
+class TestHttpRequestAdapter(unittest.TestCase):
+    """本地 http.server 验证任意 HTTP 方法/头/体、404 正文、范围校验与证据落盘。"""
+
+    @staticmethod
+    def _handler():
+        from http.server import BaseHTTPRequestHandler
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _reply(self, text, status=200):
+                data = text.encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("X-Test", "ok")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path.startswith("/missing"):
+                    self._reply("not found here", 404)
+                elif self.path.startswith("/big"):
+                    self._reply("A" * 500)
+                elif self.path.startswith("/echo-header"):
+                    self._reply("hdr=" + self.headers.get("X-Custom", ""))
+                else:
+                    self._reply("hello")
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                body = self.rfile.read(length).decode("utf-8", errors="replace")
+                if self.path.startswith("/api/json"):
+                    ct = self.headers.get("Content-Type", "")
+                    self._reply("ct=" + ct + "|body=" + body)
+                else:
+                    self._reply("echo:" + body)
+
+        return H
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+
+        cls.srv = http.server.HTTPServer(("127.0.0.1", 0), cls._handler())
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.ctx = make_ctx(self.tmp, domains=(), cidrs=("127.0.0.1/32",))
+
+    def _url(self, path):
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def _run(self, args):
+        adapter = REGISTRY["http-request"]
+        with mock.patch("camty.adapters.http_request.http_fp.fetch", return_value=None):
+            return adapter.run(args, self.ctx)
+
+    def test_registered_and_flags(self):
+        adapter = REGISTRY["http-request"]
+        self.assertIsInstance(adapter, HttpRequestAdapter)
+        self.assertTrue(adapter.available())
+        self.assertFalse(adapter.requires_confirm)
+        self.assertFalse(adapter.requires_finding)
+        schema = adapter.tool_schema()
+        self.assertIn("url", schema["required"])
+        self.assertEqual(schema["properties"]["method"]["default"], "GET")
+        self.assertEqual(schema["properties"]["max_body"]["default"], 20000)
+
+    def test_get_custom_header_and_evidence(self):
+        result = self._run({"url": self._url("/echo-header"),
+                            "headers": {"X-Custom": "abc123"}})
+        self.assertEqual(result.data["status"], 200)
+        self.assertEqual(result.data["body"], "hdr=abc123")
+        self.assertFalse(result.data["body_truncated"])
+        self.assertIn("X-Test", result.data["headers"])
+        self.assertIn("GET", result.summary)
+        self.assertIn("-> 200", result.summary)
+        ev = Path(result.evidence)
+        self.assertTrue(ev.exists())
+        ev_text = ev.read_text(encoding="utf-8")
+        self.assertIn("hdr=abc123", ev_text)
+        self.assertIn("status: 200", ev_text)
+        entries = Audit(Path(self.tmp) / "audit.jsonl").entries()
+        self.assertEqual(entries[-1]["adapter"], "http-request")
+        self.assertTrue(entries[-1]["ok"])
+
+    def test_post_body_echo(self):
+        result = self._run({"url": self._url("/api/echo"), "method": "POST",
+                            "body": "hello=world"})
+        self.assertEqual(result.data["method"], "POST")
+        self.assertEqual(result.data["status"], 200)
+        self.assertEqual(result.data["body"], "echo:hello=world")
+
+    def test_404_returns_status_and_body(self):
+        result = self._run({"url": self._url("/missing")})
+        self.assertEqual(result.data["status"], 404)
+        self.assertEqual(result.data["body"], "not found here")
+        self.assertIn("-> 404", result.summary)
+
+    def test_scope_rejects_out_of_scope_url(self):
+        adapter = REGISTRY["http-request"]
+        with mock.patch("camty.adapters.http_request.http_fp.fetch", return_value=None):
+            with self.assertRaises(ScopeError):
+                adapter.run({"url": "http://203.0.113.9/x"}, self.ctx)
+
+    def test_max_body_truncation_keeps_full_evidence(self):
+        result = self._run({"url": self._url("/big"), "max_body": 100})
+        self.assertTrue(result.data["body_truncated"])
+        self.assertEqual(len(result.data["body"]), 100)
+        self.assertEqual(result.data["body"], "A" * 100)
+        ev_text = Path(result.evidence).read_text(encoding="utf-8")
+        self.assertIn("A" * 500, ev_text)
+
+    def test_invalid_method_rejected(self):
+        result = self._run({"url": self._url("/"), "method": "GET\r\nX: 1"})
+        self.assertIn("error", result.data)
+        self.assertIn("非法", result.summary)
+
+    def test_fingerprint_path_preferred(self):
+        adapter = REGISTRY["http-request"]
+        with mock.patch("camty.adapters.http_request.http_fp.fetch",
+                        return_value=("from-fp", 201)) as fake_fetch:
+            result = adapter.run({"url": self._url("/fp")}, self.ctx)
+        fake_fetch.assert_called_once()
+        self.assertEqual(result.data["status"], 201)
+        self.assertEqual(result.data["body"], "from-fp")
+
+    def test_non_http_schemes_rejected_with_audit(self):
+        adapter = REGISTRY["http-request"]
+        urls = [
+            "file://127.0.0.1/etc/passwd",
+            "ftp://127.0.0.1/a",
+            "127.0.0.1/x",          # 空 scheme
+            "//127.0.0.1/x",        # 空 scheme
+            "data:text/plain,hi",
+            "gopher://127.0.0.1:70/_x",
+        ]
+        for url in urls:
+            with self.subTest(url=url):
+                with mock.patch("camty.adapters.http_request.http_fp.fetch",
+                                return_value=None) as fake_fetch:
+                    result = adapter.run({"url": url}, self.ctx)
+                self.assertIn("error", result.data, url)
+                self.assertIn("scheme", result.summary, url)
+                fake_fetch.assert_not_called()
+        entries = Audit(Path(self.tmp) / "audit.jsonl").entries()
+        self.assertEqual(len(entries), len(urls))
+        self.assertTrue(all(not e["ok"] for e in entries),
+                        "scheme 拒绝必须写审计失败记录")
+
+    def test_missing_hostname_rejected(self):
+        adapter = REGISTRY["http-request"]
+        with mock.patch("camty.adapters.http_request.http_fp.fetch",
+                        return_value=None) as fake_fetch:
+            result = adapter.run({"url": "http:///nohost"}, self.ctx)
+        self.assertIn("error", result.data)
+        self.assertIn("主机名", result.summary)
+        fake_fetch.assert_not_called()
+
+    def test_invalid_timeout_rejected(self):
+        adapter = REGISTRY["http-request"]
+        for bad in (0, -1, "nan", "inf", 301, "abc"):
+            with self.subTest(timeout=bad):
+                with mock.patch("camty.adapters.http_request.http_fp.fetch",
+                                return_value=None) as fake_fetch:
+                    result = adapter.run({"url": self._url("/"), "timeout": bad},
+                                         self.ctx)
+                self.assertIn("error", result.data, str(bad))
+                fake_fetch.assert_not_called()
+
+    def test_url_parse_error_returns_structured_error(self):
+        adapter = REGISTRY["http-request"]
+        with mock.patch("camty.adapters.http_request.http_fp.fetch",
+                        return_value=None) as fake_fetch:
+            result = adapter.run({"url": "http://[::1"}, self.ctx)
+        self.assertIn("error", result.data)
+        self.assertIn("url 非法", result.summary)
+        fake_fetch.assert_not_called()
+
+    def test_urllib_value_error_returns_structured_error(self):
+        adapter = REGISTRY["http-request"]
+        with mock.patch("camty.adapters.http_request.http_fp.fetch",
+                        return_value=None), \
+                mock.patch.object(adapter, "_urllib_request",
+                                  side_effect=ValueError("Invalid IPv6 URL")):
+            result = adapter.run({"url": self._url("/")}, self.ctx)
+        self.assertIn("error", result.data)
+        self.assertIn("请求失败", result.summary)
+        entries = Audit(Path(self.tmp) / "audit.jsonl").entries()
+        self.assertFalse(entries[-1]["ok"])
+
+    def test_header_control_chars_rejected(self):
+        adapter = REGISTRY["http-request"]
+        for val in ("a\x00b", "a\x7fb", "a\tb"):
+            with self.subTest(val=repr(val)):
+                with mock.patch("camty.adapters.http_request.http_fp.fetch",
+                                return_value=None) as fake_fetch:
+                    result = adapter.run(
+                        {"url": self._url("/echo-header"),
+                         "headers": {"X-Custom": val}}, self.ctx)
+                self.assertIn("error", result.data)
+                self.assertIn("非法请求头", result.summary)
+                fake_fetch.assert_not_called()
+
+    def test_dict_body_json_serialized_with_content_type(self):
+        result = self._run({"url": self._url("/api/json"), "method": "POST",
+                            "body": {"a": 1, "name": "中文"}})
+        self.assertEqual(result.data["status"], 200)
+        expected = json.dumps({"a": 1, "name": "中文"}, ensure_ascii=False)
+        self.assertEqual(result.data["body"],
+                         "ct=application/json|body=" + expected)
+
+    def test_explicit_content_type_not_overridden(self):
+        result = self._run({"url": self._url("/api/json"), "method": "POST",
+                            "headers": {"Content-Type": "application/vnd.x+json"},
+                            "body": [1, 2]})
+        self.assertEqual(result.data["body"],
+                         "ct=application/vnd.x+json|body=[1, 2]")
+
+    def test_oversized_body_rejected(self):
+        adapter = REGISTRY["http-request"]
+        with mock.patch("camty.adapters.http_request.http_fp.fetch",
+                        return_value=None) as fake_fetch:
+            result = adapter.run(
+                {"url": self._url("/api/echo"), "method": "POST",
+                 "body": "x" * (2 * 1024 * 1024 + 1)}, self.ctx)
+        self.assertIn("error", result.data)
+        self.assertIn("请求体过大", result.summary)
+        fake_fetch.assert_not_called()
+
+    def test_max_body_schema_bounds_and_clamp(self):
+        schema = REGISTRY["http-request"].tool_schema()
+        self.assertEqual(schema["properties"]["max_body"]["minimum"], 0)
+        self.assertEqual(schema["properties"]["max_body"]["maximum"], 200000)
+        result = self._run({"url": self._url("/big"), "max_body": 10 ** 9})
+        self.assertEqual(result.data["status"], 200)
+        self.assertEqual(len(result.data["body"]), 500)
+        result = self._run({"url": self._url("/big"), "max_body": -5})
+        self.assertEqual(result.data["body"], "")
+        self.assertTrue(result.data["body_truncated"])
+
+
+class TestEvidenceReadAdapter(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.ctx = make_ctx(self.tmp)
+        self.evidence_dir = Path(self.tmp) / "evidence"
+        self.evidence_dir.mkdir(parents=True, exist_ok=True)
+        self.sample = self.evidence_dir / "sample.txt"
+        self.sample.write_text("0123456789" * 5, encoding="utf-8")  # 50 chars
+        (Path(self.tmp) / "outside.txt").write_text("secret outside", encoding="utf-8")
+
+    def test_registered_and_flags(self):
+        adapter = REGISTRY["evidence-read"]
+        self.assertIsInstance(adapter, EvidenceReadAdapter)
+        self.assertTrue(adapter.available())
+        self.assertFalse(adapter.requires_confirm)
+        self.assertFalse(adapter.requires_finding)
+        schema = adapter.tool_schema()
+        self.assertIn("path", schema["required"])
+        self.assertEqual(schema["properties"]["offset"]["default"], 0)
+        self.assertEqual(schema["properties"]["limit"]["default"], 8000)
+        self.assertEqual(schema["properties"]["limit"]["maximum"], 200000)
+
+    def test_default_limit_8000_not_second_truncated(self):
+        from camty.agent.runner import tool_content_json
+
+        big = self.evidence_dir / "big.txt"
+        big.write_text("A" * 9000, encoding="utf-8")
+        result = REGISTRY["evidence-read"].run({"path": "big.txt"}, self.ctx)
+        self.assertEqual(len(result.data["text"]), 8000)
+        self.assertTrue(result.data["truncated"])
+        out = tool_content_json(
+            {"summary": result.summary, "data": result.data,
+             "evidence": result.evidence})
+        parsed = json.loads(out)
+        self.assertEqual(len(parsed["data"]["text"]), 8000)
+        self.assertNotIn("_truncated", parsed)
+
+    def test_read_full_file(self):
+        result = REGISTRY["evidence-read"].run({"path": "sample.txt"}, self.ctx)
+        self.assertEqual(result.data["text"], "0123456789" * 5)
+        self.assertEqual(result.data["total_chars"], 50)
+        self.assertEqual(result.data["offset"], 0)
+        self.assertFalse(result.data["truncated"])
+        self.assertEqual(Path(result.data["path"]), self.sample.resolve())
+        entries = Audit(Path(self.tmp) / "audit.jsonl").entries()
+        self.assertEqual(entries[-1]["adapter"], "evidence-read")
+        self.assertTrue(entries[-1]["ok"])
+
+    def test_offset_limit_slice(self):
+        result = REGISTRY["evidence-read"].run(
+            {"path": "sample.txt", "offset": 10, "limit": 5}, self.ctx)
+        self.assertEqual(result.data["text"], "01234")
+        self.assertTrue(result.data["truncated"])
+        self.assertEqual(result.data["total_chars"], 50)
+
+    def test_tail_slice_not_truncated(self):
+        result = REGISTRY["evidence-read"].run(
+            {"path": "sample.txt", "offset": 45, "limit": 100}, self.ctx)
+        self.assertEqual(result.data["text"], "56789")
+        self.assertFalse(result.data["truncated"])
+
+    def test_absolute_path_inside_allowed(self):
+        result = REGISTRY["evidence-read"].run({"path": str(self.sample)}, self.ctx)
+        self.assertEqual(result.data["text"], "0123456789" * 5)
+
+    def test_traversal_rejected(self):
+        result = REGISTRY["evidence-read"].run({"path": "../outside.txt"}, self.ctx)
+        self.assertIn("error", result.data)
+        self.assertNotIn("text", result.data)
+        self.assertNotIn("secret outside", result.summary)
+
+    def test_outside_absolute_rejected(self):
+        outside = str(Path(self.tmp) / "outside.txt")
+        result = REGISTRY["evidence-read"].run({"path": outside}, self.ctx)
+        self.assertIn("error", result.data)
+        self.assertNotIn("text", result.data)
+
+    def test_limit_clamped(self):
+        result = REGISTRY["evidence-read"].run(
+            {"path": "sample.txt", "limit": 999999}, self.ctx)
+        self.assertEqual(result.data["limit"], 200000)
+        self.assertEqual(len(result.data["text"]), 50)
+
+    def test_missing_file_rejected(self):
+        result = REGISTRY["evidence-read"].run({"path": "nope.txt"}, self.ctx)
+        self.assertIn("error", result.data)
 
 
 class TestRegistryIntegrity(unittest.TestCase):

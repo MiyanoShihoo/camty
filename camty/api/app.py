@@ -84,7 +84,7 @@ class RunRequest(BaseModel):
 
 
 class EngineRequest(BaseModel):
-    agent: bool = False
+    agent: bool = True
     workers: int = 4
     budget: int = 80
     traffic: bool = False
