@@ -59,12 +59,38 @@ def active_rules(cfg: dict) -> list[dict]:
     return rules
 
 
+_READONLY_BROWSER_ACTIONS = {
+    "wait_selector", "wait", "screenshot", "extract_text", "extract_attr", "rect", "eval",
+}
+
+
+def _checkable_text(adapter_name: str, args: dict) -> str:
+    """把参数序列化成规则匹配文本。
+
+    browser-action 的只读动作（wait_selector/rect/extract_* /eval）里的 selector
+    只是 DOM 查询，不触发请求；`form[action*='delete']` 这类测量选择器不应被
+    http-delete-path 规则误杀。其余动作（goto/click/fill）仍按原文匹配。
+    """
+    if adapter_name == "browser-action" and isinstance(args.get("actions"), list):
+        view = dict(args)
+        actions = []
+        for act in args["actions"]:
+            if isinstance(act, dict) and act.get("type") in _READONLY_BROWSER_ACTIONS:
+                actions.append({k: v for k, v in act.items()
+                                if k not in ("selector", "value", "script")})
+            else:
+                actions.append(act)
+        view["actions"] = actions
+        args = view
+    try:
+        return json.dumps(args, ensure_ascii=False, default=str)
+    except TypeError:
+        return str(args)
+
+
 def check_rules(cfg: dict, adapter_name: str, args: dict) -> str | None:
     """命中返回拒绝原因，放行返回 None。"""
-    try:
-        serialized = json.dumps(args, ensure_ascii=False, default=str)
-    except TypeError:
-        serialized = str(args)
+    serialized = _checkable_text(adapter_name, args)
     for rule in active_rules(cfg):
         if adapter_name not in rule["applies"]:
             continue

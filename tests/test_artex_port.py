@@ -701,3 +701,24 @@ class TestSelectorRetry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRulesBrowserReadOnlyActions(unittest.TestCase):
+    def test_readonly_selector_not_matched_by_delete_rule(self):
+        """只读测量动作里的 selector（form[action*='delete']）不算删除请求。"""
+        actions = [
+            {"type": "goto", "url": "https://lab.example/my-account"},
+            {"type": "wait_selector", "selector": "form[action*='delete'] button"},
+            {"type": "rect", "selector": "form[action*='delete'] button"},
+            {"type": "extract_text", "selector": "form[action*='delete']"},
+        ]
+        self.assertIsNone(check_rules({}, "browser-action", {"actions": actions}))
+
+    def test_click_action_on_delete_still_denied(self):
+        actions = [
+            {"type": "goto", "url": "https://lab.example/my-account"},
+            {"type": "click", "selector": "form[action='/my-account/delete'] button"},
+        ]
+        reason = check_rules({}, "browser-action", {"actions": actions})
+        self.assertIsNotNone(reason)
+        self.assertIn("http-delete-path", reason)

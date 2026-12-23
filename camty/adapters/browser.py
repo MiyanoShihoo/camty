@@ -249,6 +249,10 @@ def _action_digest(kind: str, target: str | None = None, value=None) -> str:
         return f"click:{target}"
     if kind == "hover":
         return f"hover:{target}"
+    if kind == "rect":
+        return f"rect:{target}"
+    if kind == "eval":
+        return f"eval:{str(value or '')[:40]}"
     if kind == "press":
         return f"press:{target}+{value}" if target else f"press:{value}"
     if kind == "wait_selector":
@@ -417,10 +421,12 @@ class BrowserActionAdapter(ToolAdapter):
                         "properties": {
                             "type": {"type": "string",
                                      "enum": ["goto", "fill", "click", "hover", "press", "wait_selector",
-                                              "wait", "screenshot", "extract_text", "extract_attr"]},
+                                              "wait", "screenshot", "extract_text", "extract_attr",
+                                              "rect", "eval"]},
                             "url": {"type": "string"},
                             "selector": {"type": "string"},
-                            "value": {"type": "string"},
+                            "value": {"type": "string",
+                                      "description": "fill 值；eval 时为 JS 表达式（在页面上下文执行）"},
                             "key": {"type": "string"},
                             "ms": {"type": "integer"},
                             "attr": {"type": "string"},
@@ -535,6 +541,30 @@ class BrowserActionAdapter(ToolAdapter):
                             val = str(act.get("attr", "href"))
                             extracted[f"attr:{tgt}@{val}"] = page.get_attribute(tgt, val)
                             log.append({"type": "extract_attr", "selector": tgt})
+                        elif kind == "rect":
+                            # 元素几何（相对视口）：clickjacking 对齐 iframe/诱饵按钮用。
+                            tgt = str(act["selector"])
+                            rect_js = (
+                                "el => { const r = el.getBoundingClientRect();"
+                                " return {x: r.x, y: r.y, width: r.width, height: r.height,"
+                                " top: r.top, left: r.left, bottom: r.bottom, right: r.right,"
+                                " scrollX: window.scrollX, scrollY: window.scrollY}; }"
+                            )
+                            rect = page.eval_on_selector(tgt, rect_js)
+                            extracted[f"rect:{tgt}"] = rect
+                            extra = {"rect": rect}
+                            log.append({"type": "rect", "selector": tgt})
+                        elif kind == "eval":
+                            # 页面上下文 JS 求值（只读测量/读取，用于取按钮坐标、cookie、DOM 文本）。
+                            val = str(act.get("value", ""))
+                            js = str(act.get("script") or act.get("value") or "")
+                            try:
+                                js_result = page.evaluate(js)
+                            except Exception as exc:  # noqa: BLE001
+                                js_result = f"eval error: {exc}"
+                            extracted[f"eval:{js[:80]}"] = js_result
+                            extra = {"result": str(js_result)[:MAX_TEXT]}
+                            log.append({"type": "eval", "script": js})
                         digests.append(_action_digest(kind, tgt, val))
                         entries.append(_action_entry(kind, tgt, val, status, extra))
                     digest = _page_digest(page)

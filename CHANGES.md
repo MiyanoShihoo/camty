@@ -692,3 +692,10 @@ blocked（fail-closed）。
 - `llm/router.py`：新增 `CAMTY_LLM_TRANSIENT_RETRIES`（默认 0 = 保持 fail-fast），对上游 5xx / CF 1010 同候选短退避重试；监督脚本显式设为 4。
 - 系列监督脚本：`scripts/sqli_series_supervisor.py`、`scripts/xss_series_supervisor.py`、`scripts/csrf_series_supervisor.py`、`scripts/clickjacking_series_supervisor.py`（2h 窗口 + 单题预算 + 实例启动重试 3 次 + 已解出提前结束 + Solution 写入 `evidence/solution.txt`）。
 - 文档：AGENTS 适配器数 51、README 计数同步（602 passed / 37 suites）。
+
+## R14 screen 坐标测量与只读动作放行（Clickjacking 工具补齐）
+
+- `browser-action` 新增 `rect` 动作（返回元素相对视口的 x/y/width/height/top/left/bottom/right 与 scroll 偏移，用于 Clickjacking 诱饵对齐）与 `eval` 动作（页面上下文 JS 求值，读取 DOM/坐标/文本）。
+- `guardrail/rules.py`：`browser-action` 的只读动作（`wait_selector`/`wait`/`screenshot`/`extract_text`/`extract_attr`/`rect`/`eval`）中的 `selector`/`value` 不再参与 `http-delete-path` 匹配（避免 `form[action*='delete']` 类测量选择器被误杀）；goto/click/fill 仍按原文匹配。
+- 新增测试：`tests/test_modules.py::test_rect_and_eval_actions`、`tests/test_artex_port.py::TestRulesBrowserReadOnlyActions`（2 项）。
+- 全量回归：605 passed, 1 skipped（37 套件）。

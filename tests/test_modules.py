@@ -342,6 +342,12 @@ class _FakeBrowserPage:
     def eval_on_selector_all(self, selector, script):
         return self.dom.get(selector, [])
 
+    def eval_on_selector(self, selector, script):
+        return self.dom.get(f"rect:{selector}", {"x": 0, "y": 0, "width": 10, "height": 10})
+
+    def evaluate(self, script):
+        return self.dom.get(f"eval:{script}", f"eval-result:{script}")
+
     def get_attribute(self, selector, attr):
         return "attr-value"
 
@@ -475,6 +481,27 @@ class TestBrowserActionDigest(unittest.TestCase):
         self.assertTrue(all(e["ok"] for e in entries))
         self.assertEqual(entries[5]["target"], "#profile")
         self.assertIn("chars", entries[5], "extract_text 记录字符数")
+
+    def test_rect_and_eval_actions(self):
+        """clickjacking 坐标测量：rect 返回元素几何，eval 在页面上下文求值。"""
+        from camty.adapters.browser import BrowserActionAdapter
+
+        page = _FakeBrowserPage()
+        page.dom = {
+            "rect:#submit": {"x": 80, "y": 400, "width": 120, "height": 40},
+            "eval:document.title": "Example Home",
+        }
+        result = self._run({"actions": [
+            {"type": "goto", "url": "https://example.com/my-account"},
+            {"type": "rect", "selector": "#submit"},
+            {"type": "eval", "value": "document.title"},
+        ]}, BrowserActionAdapter, page=page)
+        self.assertEqual(result.data["extracted"]["rect:#submit"]["y"], 400)
+        self.assertEqual(result.data["extracted"]["eval:document.title"], "Example Home")
+        self.assertEqual(result.data["actions_digest"],
+                         ["goto:https://example.com/my-account", "rect:#submit",
+                          "eval:document.title"])
+        self.assertTrue(all(e["ok"] for e in result.data["actions"]))
 
     def test_summary_and_audit_note_carry_digest(self):
         from camty.adapters.browser import BrowserActionAdapter
