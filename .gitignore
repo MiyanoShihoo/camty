@@ -60,3 +60,12 @@ engagements/*seed*.md*
 HANDOFF-*.md
 scripts/exam_2026*.py
 scripts/exam_watch.py
+# 赛事会话/临时抓取（含登录 Cookie、题目页缓存，不入库）
+engagements/race_series_session.json
+engagements/all_labs.html
+engagements/sitemap.xml
+engagements/*_solutions.md
+engagements/*_series_results.md
+scripts/sqli_chain_next.py
+scripts/sqli_wait_provider.py
+scripts/sqli_series_supervisor.py

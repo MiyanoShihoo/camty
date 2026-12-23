@@ -1,0 +1,39 @@
+{
+  "labs": [
+    {
+      "n": 1,
+      "widget_id": "ccfdc81094e272982bb5995e349d1fee4cb10179392ed6b49586fed5837006a0",
+      "url": "https://portswigger.net/web-security/clickjacking/lab-basic-csrf-protected",
+      "slug": "clickjacking/lab-basic-csrf-protected",
+      "title": "Basic clickjacking with CSRF token protection"
+    },
+    {
+      "n": 2,
+      "widget_id": "8a7ec1665250f513f8ab3c341f7fcef5402a497d59fa90e673bfd30cd47ff766",
+      "url": "https://portswigger.net/web-security/clickjacking/lab-prefilled-form-input",
+      "slug": "clickjacking/lab-prefilled-form-input",
+      "title": "Clickjacking with form input data prefilled from a URL parameter"
+    },
+    {
+      "n": 3,
+      "widget_id": "71c2bcc46f11be8e063fa976c68b2383fb1dfd04c1be432086d3f030159f15ae",
+      "url": "https://portswigger.net/web-security/clickjacking/lab-frame-buster-script",
+      "slug": "clickjacking/lab-frame-buster-script",
+      "title": "Clickjacking with a frame buster script"
+    },
+    {
+      "n": 4,
+      "widget_id": "d259e02fbd358d4b88e4de6938c6bcd31a3c35a7ba4fc54fa4352a3822990f24",
+      "url": "https://portswigger.net/web-security/clickjacking/lab-exploiting-to-trigger-dom-based-xss",
+      "slug": "clickjacking/lab-exploiting-to-trigger-dom-based-xss",
+      "title": "Exploiting clickjacking vulnerability to trigger DOM-based XSS"
+    },
+    {
+      "n": 5,
+      "widget_id": "5b7dc27b9539ec5079973204aadb5f58a9a78906b0a16bf6af46ca0407ada9a2",
+      "url": "https://portswigger.net/web-security/clickjacking/lab-multistep",
+      "slug": "clickjacking/lab-multistep",
+      "title": "Multistep clickjacking"
+    }
+  ]
+}

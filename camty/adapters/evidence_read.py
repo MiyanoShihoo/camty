@@ -58,13 +58,54 @@ class EvidenceReadAdapter(ToolAdapter):
 
         base = ctx.evidence_dir.resolve()
         raw = Path(raw_path)
-        candidates = [raw] if raw.is_absolute() else [base / raw, Path.cwd() / raw]
+        rel = raw_path.replace("\\", "/")
+        eng_dir = None
+        eng = getattr(ctx, "eng", None)
+        if eng is not None and getattr(eng, "dir", None) is not None:
+            try:
+                eng_dir = Path(eng.dir).resolve()
+            except (OSError, TypeError, ValueError):
+                eng_dir = None
+
+        def _is_session_file(name: str) -> bool:
+            return name.startswith("browser-session") and name.endswith(".json")
+
+        # 允许读交战目录下浏览器会话文件（worker 需要从 browser-session-*.json
+        # 取 csrfKey/cookie 构造 PoC；仅限交战目录内该文件名模式，无 .. traversal）
+        session_rel = None
+        if eng_dir is not None:
+            if raw.is_absolute():
+                try:
+                    session_rel = raw.resolve().relative_to(eng_dir).as_posix()
+                except (ValueError, OSError):
+                    session_rel = None
+            elif ".." not in rel.split("/"):
+                session_rel = rel
+        session_allowed = bool(session_rel and _is_session_file(session_rel)
+                               and "/" not in session_rel)
+        if raw.is_absolute():
+            candidates = [raw]
+        else:
+            candidates = [base / raw, base.parent / raw, Path.cwd() / raw]
+            if rel.startswith("evidence/"):
+                candidates.insert(0, base / rel[len("evidence/"):])
+            if session_allowed:
+                candidates.append(eng_dir / rel)
+        allowed_roots = [base]
+        if session_allowed and eng_dir is not None:
+            allowed_roots.append(eng_dir)
         in_bounds: list[Path] = []
         for cand in candidates:
             resolved = cand.resolve()
-            try:
-                resolved.relative_to(base)
-            except ValueError:
+            ok = False
+            for root in allowed_roots:
+                try:
+                    resolved.relative_to(root)
+                    ok = True
+                    break
+                except ValueError:
+                    continue
+            if not ok:
                 continue
             if resolved not in in_bounds:
                 in_bounds.append(resolved)

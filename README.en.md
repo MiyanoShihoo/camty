@@ -13,8 +13,11 @@ Camty manages scope, audit logs, and reports for authorized security assessments
 - The CLI and DOCX report identify the affected audit line or explain which anchor check failed.
 - Multi-agent team mode is enabled by default (`engine` defaults to planner + workers; `--no-agent` falls back to the deterministic pack plan).
 - Added the `java-deser` adapter (Java serialized payload generation + cookie trigger: CC6+translet beacon exfil / ysoserial command execution).
+- Added the `race-fire` adapter (concurrent race requests: last-byte sync / HTTP/2 single-packet) and the `collaborator` adapter (Burp Collaborator OOB payloads and interaction polling, with a bridge extension under `scripts/burp_collab_bridge`).
+- `sqli-blind-extract` now supports time/boolean/status oracles, absence markers, and Oracle `SUBSTR`; self-calibration no longer requires a finding_id.
+- `browser-action` gained a `hover` action and records alert/print dialogs; `evidence-read` can read `browser-session-*.json` in the engagement directory.
 - Verify probes now match raw JSON response bodies and tolerate quote/whitespace variants, fixing false negatives on responses like `{"correct":true}`.
 
-[![Full regression: 555 tests passed](https://img.shields.io/badge/tests-590%20passed-brightgreen)](CHANGES.md)
+[![Full regression: 602 tests passed](https://img.shields.io/badge/tests-602%20passed-brightgreen)](CHANGES.md)
 
-Full regression: `python -m pytest tests/ -q` → 590-test self check passed; this branch contains 35 suites. The 590 tests (full suite) passed on Windows.
+Full regression: `python -m pytest tests/ -q` → 602-test self check passed (1 skipped); this branch contains 37 suites. The 602 tests (full suite) passed on Windows.

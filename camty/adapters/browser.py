@@ -247,6 +247,8 @@ def _action_digest(kind: str, target: str | None = None, value=None) -> str:
         return f"fill:{target}={_value_digest(value)}"
     if kind == "click":
         return f"click:{target}"
+    if kind == "hover":
+        return f"hover:{target}"
     if kind == "press":
         return f"press:{target}+{value}" if target else f"press:{value}"
     if kind == "wait_selector":
@@ -414,7 +416,7 @@ class BrowserActionAdapter(ToolAdapter):
                         "type": "object",
                         "properties": {
                             "type": {"type": "string",
-                                     "enum": ["goto", "fill", "click", "press", "wait_selector",
+                                     "enum": ["goto", "fill", "click", "hover", "press", "wait_selector",
                                               "wait", "screenshot", "extract_text", "extract_attr"]},
                             "url": {"type": "string"},
                             "selector": {"type": "string"},
@@ -462,6 +464,15 @@ class BrowserActionAdapter(ToolAdapter):
                 try:
                     context = _new_context(browser, args, ctx)
                     page = context.new_page()
+                    dialogs: list[dict] = []
+                    def _on_dialog(d):
+                        try:
+                            dialogs.append({"type": d.type, "message": d.message})
+                            d.dismiss()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    if hasattr(page, "on"):
+                        page.on("dialog", _on_dialog)
                     timeout = int(args.get("timeout_ms", 30000))
                     if args.get("start_url"):
                         page.goto(str(args["start_url"]), wait_until="domcontentloaded", timeout=timeout)
@@ -490,6 +501,10 @@ class BrowserActionAdapter(ToolAdapter):
                             tgt = str(act["selector"])
                             _act(lambda: page.click(tgt, timeout=timeout), page)
                             log.append({"type": "click", "selector": tgt})
+                        elif kind == "hover":
+                            tgt = str(act["selector"])
+                            _act(lambda: page.hover(tgt, timeout=timeout), page)
+                            log.append({"type": "hover", "selector": tgt})
                         elif kind == "press":
                             val = str(act.get("key", "Enter"))
                             tgt = str(act["selector"]) if act.get("selector") else None
@@ -534,6 +549,7 @@ class BrowserActionAdapter(ToolAdapter):
                             "actions_digest": digests,
                             "actions_log": log,
                             "extracted": extracted,
+                            "dialogs": dialogs,
                             "screenshots": shots,
                         },
                     )

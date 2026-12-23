@@ -1,0 +1,81 @@
+{
+  "labs": [
+    {
+      "n": 1,
+      "widget_id": "e099d35e2901da6366800094b6799c4b2a46e0ef8a5b0a66cf018a9138af817d",
+      "url": "https://portswigger.net/web-security/csrf/lab-no-defenses",
+      "slug": "csrf/lab-no-defenses",
+      "title": "CSRF vulnerability with no defenses"
+    },
+    {
+      "n": 2,
+      "widget_id": "67b30f1019d4da5703cfb696ae747d43ecca9801fa36d4bec720290c4e09451e",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-token-validation/lab-token-validation-depends-on-request-method",
+      "slug": "csrf/bypassing-token-validation/lab-token-validation-depends-on-request-method",
+      "title": "CSRF where token validation depends on request method"
+    },
+    {
+      "n": 3,
+      "widget_id": "464b3ce68cb4a94b23c4dca52f5535b394cb9d940479664818f3fd06c514cd42",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-token-validation/lab-token-validation-depends-on-token-being-present",
+      "slug": "csrf/bypassing-token-validation/lab-token-validation-depends-on-token-being-present",
+      "title": "CSRF where token validation depends on token being present"
+    },
+    {
+      "n": 4,
+      "widget_id": "9eae9022063a6e38c28fc4b7904b4ac75ca324323ceb51dac385ad7dc5c734e5",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-token-validation/lab-token-not-tied-to-user-session",
+      "slug": "csrf/bypassing-token-validation/lab-token-not-tied-to-user-session",
+      "title": "CSRF where token is not tied to user session"
+    },
+    {
+      "n": 5,
+      "widget_id": "e32727c0220c06992583ba03b02655e4edbc8c9127fff08a29ad3c40c169495d",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-token-validation/lab-token-tied-to-non-session-cookie",
+      "slug": "csrf/bypassing-token-validation/lab-token-tied-to-non-session-cookie",
+      "title": "CSRF where token is tied to non-session cookie"
+    },
+    {
+      "n": 6,
+      "widget_id": "681e7cf13b94031af2af240c4c07e7885859b8205e31bd6b511abb2077bc0227",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-token-validation/lab-token-duplicated-in-cookie",
+      "slug": "csrf/bypassing-token-validation/lab-token-duplicated-in-cookie",
+      "title": "CSRF where token is duplicated in cookie"
+    },
+    {
+      "n": 7,
+      "widget_id": "ddae9bffdcb03f70c0ece2fac25e236d84670c553a409d983f4d364a96ed45a3",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-samesite-restrictions/lab-samesite-lax-bypass-via-method-override",
+      "slug": "csrf/bypassing-samesite-restrictions/lab-samesite-lax-bypass-via-method-override",
+      "title": "SameSite Lax bypass via method override"
+    },
+    {
+      "n": 8,
+      "widget_id": "0706592c0e05520a0d622e33957f791edd8348e91ea46cc2899bab8fd501e37b",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-samesite-restrictions/lab-samesite-strict-bypass-via-client-side-redirect",
+      "slug": "csrf/bypassing-samesite-restrictions/lab-samesite-strict-bypass-via-client-side-redirect",
+      "title": "SameSite Strict bypass via client-side redirect"
+    },
+    {
+      "n": 9,
+      "widget_id": "44cca99334d60d91033bf4bd0908a142896514af0a3c0c343f8017fe71781ae9",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-samesite-restrictions/lab-samesite-strict-bypass-via-sibling-domain",
+      "slug": "csrf/bypassing-samesite-restrictions/lab-samesite-strict-bypass-via-sibling-domain",
+      "title": "SameSite Strict bypass via sibling domain"
+    },
+    {
+      "n": 10,
+      "widget_id": "827802fa22cc24000bb63cd4a2787ba5076b3c9727323ea512dc392ba98842b8",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-referer-based-defenses/lab-referer-validation-depends-on-header-being-present",
+      "slug": "csrf/bypassing-referer-based-defenses/lab-referer-validation-depends-on-header-being-present",
+      "title": "CSRF where Referer validation depends on header being present"
+    },
+    {
+      "n": 11,
+      "widget_id": "16d017d6cc0162f41ea71950a84e47e8a8b7914d65e26f917ea8fd2366287791",
+      "url": "https://portswigger.net/web-security/csrf/bypassing-referer-based-defenses/lab-referer-validation-broken",
+      "slug": "csrf/bypassing-referer-based-defenses/lab-referer-validation-broken",
+      "title": "CSRF with broken Referer validation"
+    }
+  ]
+}

@@ -681,3 +681,14 @@ blocked（fail-closed）。
 - 修复 verify 探针匹配：`_run_verify` 现在同时搜索 summary、`data` 原始字符串值与 JSON 串，并支持去引号/空白的宽松匹配，修复 HTTP JSON 响应体（如 `{"correct":true}`）因引号转义导致 `expect: "correct":true` 永远不命中的问题。
 - 新增测试：`tests/test_java_deser.py`（16 项）、`tests/test_team_default.py`（6 项）及 verify JSON 响应体回归测试。
 - 文档：README/README.en/AGENTS 增加强制授权与免责声明、同步适配器数（49）与测试计数（555）。
+
+## R13 竞速/Collaborator 适配器、盲注门控放宽、浏览器弹窗捕获与赛事系列脚本
+
+- 新增 `race-fire` 适配器（`camty/adapters/race_fire.py`）：并发竞速请求（last-byte 尾字节对齐 / HTTP/2 单包），最多 64 请求，scope 校验 + 限速；`tests/test_race_fire.py` 6 项。
+- 新增 `collaborator` 适配器（`camty/adapters/collaborator.py`）：经本地 Burp Suite 2024.9 桥接（`tools/burp_collab_bridge`，127.0.0.1:8777）生成 Collaborator 载荷（action=new）并轮询 DNS/HTTP/SMTP 交互（action=poll，含 `http.request_body`）；`tests/test_collaborator.py` 4 项。
+- `sqli-blind-extract`：不再要求 finding_id（自带 1=1/1=2 校准，fail-closed）；新增 `status` oracle（真值 5xx / 假值 200）、缺失型 boolean marker（`false_marker` 可留空）、`substr_fn`（Oracle 传 SUBSTR）。`tests/test_sqli_blind.py` 同步更新。
+- `browser-action`：新增 `hover` 动作；自动捕获 alert/print 等对话框记录到 `data.dialogs` 并关闭（避免页面脚本阻塞）。
+- `evidence-read`：支持 `evidence/` 前缀相对路径与交战目录下 `browser-session-*.json` 会话文件读取（无 `..` 穿越；仅该文件名模式）。
+- `llm/router.py`：新增 `CAMTY_LLM_TRANSIENT_RETRIES`（默认 0 = 保持 fail-fast），对上游 5xx / CF 1010 同候选短退避重试；监督脚本显式设为 4。
+- 系列监督脚本：`scripts/sqli_series_supervisor.py`、`scripts/xss_series_supervisor.py`、`scripts/csrf_series_supervisor.py`、`scripts/clickjacking_series_supervisor.py`（2h 窗口 + 单题预算 + 实例启动重试 3 次 + 已解出提前结束 + Solution 写入 `evidence/solution.txt`）。
+- 文档：AGENTS 适配器数 51、README 计数同步（602 passed / 37 suites）。

@@ -36,6 +36,8 @@ KINDS = ("openai", "responses", "anthropic")
 DEFAULT_LLM_MIN_INTERVAL = float(os.environ.get("CAMTY_LLM_MIN_INTERVAL", "2.0"))
 LLM_429_BACKOFF = float(os.environ.get("CAMTY_LLM_429_BACKOFF", "20.0"))
 LLM_429_RETRIES = int(os.environ.get("CAMTY_LLM_429_RETRIES", "2"))
+# 上游 5xx / CF 1010 同候选短退避重试次数（默认 0 = fail-fast；监督脚本可设 4）
+LLM_TRANSIENT_RETRIES = int(os.environ.get("CAMTY_LLM_TRANSIENT_RETRIES", "0"))
 MAX_LLM_INTERVAL = 30.0
 
 # 熔断冷却梯（对齐 ARTEX llmpool/health.go backoff）：第 1 次熔断冷却 1 分钟、
@@ -570,6 +572,16 @@ class LLMRouter:
                         print(f"[llm] {cfg.name} 上游限流（429），退避 {backoff:.0f}s 后重试"
                               f"（{attempt}/{LLM_429_RETRIES}，节流间隔自适应拉长至 "
                               f"{self._min_interval:.1f}s）")
+                        time.sleep(backoff)
+                        continue
+                    if (LLM_TRANSIENT_RETRIES > 0
+                            and ("http 5" in message.lower() or _is_cf_signature_ban(message))
+                            and attempt <= LLM_TRANSIENT_RETRIES):
+                        # 上游 5xx / CF 签名拦截常为间歇性：短退避同候选重试
+                        # （CAMTY_LLM_TRANSIENT_RETRIES 开启，默认 0 保持 fail-fast）。
+                        backoff = 1.5 * attempt
+                        print(f"[llm] {cfg.name} 瞬态上游错误，{backoff:.1f}s 后同候选重试"
+                              f"（{attempt}/{LLM_TRANSIENT_RETRIES}）: {str(exc)[:120]}")
                         time.sleep(backoff)
                         continue
                     if _is_cf_signature_ban(message):
