@@ -12,13 +12,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import socket
 import ssl
 import time
 import urllib.parse
-
-import hpack
 
 from camty.adapters.base import RunContext, ToolAdapter, ToolResult
 
@@ -42,6 +41,8 @@ def _frame(ftype: int, flags: int, sid: int, payload: bytes = b"") -> bytes:
 
 class _Conn:
     def __init__(self, sock: socket.socket, default_timeout: float):
+        import hpack
+
         self.sock = sock
         self.buf = b""
         self.decoder = hpack.Decoder()
@@ -142,7 +143,7 @@ class H2RawAdapter(ToolAdapter):
     requires_confirm = False
 
     def available(self) -> bool:
-        return True
+        return importlib.util.find_spec("hpack") is not None
 
     def tool_schema(self) -> dict:
         return {
@@ -171,6 +172,10 @@ class H2RawAdapter(ToolAdapter):
         return ToolResult(summary=note, data={"error": note})
 
     def run(self, args: dict, ctx: RunContext) -> ToolResult:
+        try:
+            import hpack
+        except ImportError as exc:
+            return self._fail(ctx, args, f"h2-raw 需要 hpack 库: {exc}")
         url = str(args.get("url") or "").strip()
         host = str(args.get("host") or "").strip()
         tls = args.get("tls")

@@ -7,6 +7,8 @@ uvicorn>=0.27
 curl_cffi>=0.7
 # 密钥 vault 加密 + C2 协议加解密（vendor/ 里有缓存副本；vendor/ 不入库，fresh clone 由 pip 补齐）
 cryptography>=42
+# HTTP/2 HPACK 编码（h2-raw 适配器；缺则 h2-raw 不可用）
+hpack>=4.0
 # IMAP/浏览器等其余能力用标准库或可选 vendor：
 #   playwright（browser-* 适配器）: pip install playwright && playwright install chromium
 #   python-docx（--format docx）: pip install python-docx
