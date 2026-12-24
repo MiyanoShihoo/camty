@@ -1,0 +1,53 @@
+{
+  "labs": [
+    {
+      "n": 1,
+      "widget_id": "c12feb39a2450b08c055e9e00a51dc9457d91c3b07b1c435d560f7a0a1cd959a",
+      "url": "https://portswigger.net/web-security/ssrf/lab-basic-ssrf-against-localhost",
+      "slug": "ssrf/lab-basic-ssrf-against-localhost",
+      "title": "Basic SSRF against the local server"
+    },
+    {
+      "n": 2,
+      "widget_id": "41b2fc5f623ce28dcc489f78c8f94ef2b7de75258c86cff17b68ecc861409328",
+      "url": "https://portswigger.net/web-security/ssrf/lab-basic-ssrf-against-backend-system",
+      "slug": "ssrf/lab-basic-ssrf-against-backend-system",
+      "title": "Basic SSRF against another back-end system"
+    },
+    {
+      "n": 3,
+      "widget_id": "47869588c5b299d864f0e0fb23d97cb0ba5c5a686fcdc0de3a03637daf1ba3af",
+      "url": "https://portswigger.net/web-security/ssrf/blind/lab-out-of-band-detection",
+      "slug": "ssrf/blind/lab-out-of-band-detection",
+      "title": "Blind SSRF with out-of-band detection"
+    },
+    {
+      "n": 4,
+      "widget_id": "f97f7df5a96da8563edc18e5544b8ef962f8ee47abd9b9bb3d30706f15bff341",
+      "url": "https://portswigger.net/web-security/ssrf/lab-ssrf-with-blacklist-filter",
+      "slug": "ssrf/lab-ssrf-with-blacklist-filter",
+      "title": "SSRF with blacklist-based input filter"
+    },
+    {
+      "n": 5,
+      "widget_id": "3bd839053db0960daf7046201a4b58936ba21cbb4a15840db8237690eb2c4be7",
+      "url": "https://portswigger.net/web-security/ssrf/lab-ssrf-filter-bypass-via-open-redirection",
+      "slug": "ssrf/lab-ssrf-filter-bypass-via-open-redirection",
+      "title": "SSRF with filter bypass via open redirection vulnerability"
+    },
+    {
+      "n": 6,
+      "widget_id": "d453c6b39efc515eb918548d6ff29ddde86d0d0361ab5453b626309de0e3a958",
+      "url": "https://portswigger.net/web-security/ssrf/blind/lab-shellshock-exploitation",
+      "slug": "ssrf/blind/lab-shellshock-exploitation",
+      "title": "Blind SSRF with Shellshock exploitation"
+    },
+    {
+      "n": 7,
+      "widget_id": "7e946e5cc74a1c4df272ba01df0415b53548e0dfdb326d35f1d58e9b38dcbda4",
+      "url": "https://portswigger.net/web-security/ssrf/lab-ssrf-with-whitelist-filter",
+      "slug": "ssrf/lab-ssrf-with-whitelist-filter",
+      "title": "SSRF with whitelist-based input filter"
+    }
+  ]
+}

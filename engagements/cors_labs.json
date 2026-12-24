@@ -1,0 +1,25 @@
+{
+  "labs": [
+    {
+      "n": 1,
+      "widget_id": "3c3123251c8faea3353dafdf70678f6d9241bbcdda2f8772ce17fb4dee20ca0d",
+      "url": "https://portswigger.net/web-security/cors/lab-basic-origin-reflection-attack",
+      "slug": "cors/lab-basic-origin-reflection-attack",
+      "title": "CORS vulnerability with basic origin reflection"
+    },
+    {
+      "n": 2,
+      "widget_id": "9d294029d336d1a8cefb9d84577fc92304467e91f4f9918e74b50be2c561db79",
+      "url": "https://portswigger.net/web-security/cors/lab-null-origin-whitelisted-attack",
+      "slug": "cors/lab-null-origin-whitelisted-attack",
+      "title": "CORS vulnerability with trusted null origin"
+    },
+    {
+      "n": 3,
+      "widget_id": "c2f3d400e6fb00bebe61e8dca6a98b25a66613b18da83b2279298634c46d7f8e",
+      "url": "https://portswigger.net/web-security/cors/lab-breaking-https-attack",
+      "slug": "cors/lab-breaking-https-attack",
+      "title": "CORS vulnerability with trusted insecure protocols"
+    }
+  ]
+}

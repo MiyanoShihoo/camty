@@ -22,6 +22,8 @@ from camty.adapters.hashcrack import HashcrackAdapter
 from camty.adapters.fscan import FscanAdapter
 from camty.adapters.http_request import HttpRequestAdapter
 from camty.adapters.race_fire import RaceFireAdapter
+from camty.adapters.raw_http import RawHttpAdapter
+from camty.adapters.h2_raw import H2RawAdapter
 from camty.adapters.httpx import HttpxAdapter
 from camty.adapters.impacket import (
     AdComputersAdapter,
@@ -60,6 +62,8 @@ _ADAPTERS: list[ToolAdapter] = [
     HttpxAdapter(),
     HttpRequestAdapter(),
     RaceFireAdapter(),
+    RawHttpAdapter(),
+    H2RawAdapter(),
     NucleiAdapter(),
     SecretScanAdapter(),
     DirScanAdapter(),

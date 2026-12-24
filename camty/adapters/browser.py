@@ -422,7 +422,7 @@ class BrowserActionAdapter(ToolAdapter):
                             "type": {"type": "string",
                                      "enum": ["goto", "fill", "click", "hover", "press", "wait_selector",
                                               "wait", "screenshot", "extract_text", "extract_attr",
-                                              "rect", "eval"]},
+                                              "rect", "eval", "upload"]},
                             "url": {"type": "string"},
                             "selector": {"type": "string"},
                             "value": {"type": "string",
@@ -430,6 +430,12 @@ class BrowserActionAdapter(ToolAdapter):
                             "key": {"type": "string"},
                             "ms": {"type": "integer"},
                             "attr": {"type": "string"},
+                            "filename": {"type": "string",
+                                         "description": "upload 文件名（配 content，写入证据目录后传给 input[type=file]）"},
+                            "content": {"type": "string",
+                                        "description": "upload 文件文本内容（写成本地文件后上传）"},
+                            "files": {"type": "array", "items": {"type": "string"},
+                                      "description": "upload 直接指定的本地文件路径列表（与 filename/content 二选一）"},
                         },
                         "required": ["type"],
                     },
@@ -503,6 +509,21 @@ class BrowserActionAdapter(ToolAdapter):
                             val = str(act.get("value", ""))
                             _act(lambda: page.fill(tgt, val, timeout=timeout), page)
                             log.append({"type": "fill", "selector": tgt})
+                        elif kind == "upload":
+                            tgt = str(act["selector"])
+                            files = act.get("files")
+                            if isinstance(files, str):
+                                files = [files]
+                            if not files:
+                                fname = Path(str(act.get("filename") or "upload.bin")).name
+                                ctx.evidence_dir.mkdir(parents=True, exist_ok=True)
+                                fpath = ctx.evidence_dir / fname
+                                fpath.write_text(str(act.get("content", "")), encoding="utf-8")
+                                files = [str(fpath)]
+                            files = [str(f) for f in files]
+                            val = ",".join(files)
+                            _act(lambda: page.set_input_files(tgt, files, timeout=timeout), page)
+                            log.append({"type": "upload", "selector": tgt, "files": files})
                         elif kind == "click":
                             tgt = str(act["selector"])
                             _act(lambda: page.click(tgt, timeout=timeout), page)

@@ -1,0 +1,67 @@
+{
+  "labs": [
+    {
+      "n": 1,
+      "widget_id": "96a4274d6672c286187a77cc2a99f9342b37c04786b8c9e88a91bd9759d3e7d4",
+      "url": "https://portswigger.net/web-security/xxe/lab-exploiting-xxe-to-retrieve-files",
+      "slug": "xxe/lab-exploiting-xxe-to-retrieve-files",
+      "title": "Exploiting XXE using external entities to retrieve files"
+    },
+    {
+      "n": 2,
+      "widget_id": "b856c63f6e47c5473568908b886232e76c6f1d02e9ebae4fd2ffe9d26adb1a56",
+      "url": "https://portswigger.net/web-security/xxe/lab-exploiting-xxe-to-perform-ssrf",
+      "slug": "xxe/lab-exploiting-xxe-to-perform-ssrf",
+      "title": "Exploiting XXE to perform SSRF attacks"
+    },
+    {
+      "n": 3,
+      "widget_id": "1ad475bf32f0d913c25ead9582f05687c1ad039228d0a3c8d56c768fd2250a2b",
+      "url": "https://portswigger.net/web-security/xxe/blind/lab-xxe-with-out-of-band-interaction",
+      "slug": "xxe/blind/lab-xxe-with-out-of-band-interaction",
+      "title": "Blind XXE with out-of-band interaction"
+    },
+    {
+      "n": 4,
+      "widget_id": "df91f530d50ed0f243fbe61ca82d8b7d7138ecbeb190a83d9047d5cd6b54ba78",
+      "url": "https://portswigger.net/web-security/xxe/blind/lab-xxe-with-out-of-band-interaction-using-parameter-entities",
+      "slug": "xxe/blind/lab-xxe-with-out-of-band-interaction-using-parameter-entities",
+      "title": "Blind XXE with out-of-band interaction via XML parameter entities"
+    },
+    {
+      "n": 5,
+      "widget_id": "32ee145c6edcd4d8e12b0fbd40ddba9cb63067b92b095c98cf63926808be0b04",
+      "url": "https://portswigger.net/web-security/xxe/blind/lab-xxe-with-out-of-band-exfiltration",
+      "slug": "xxe/blind/lab-xxe-with-out-of-band-exfiltration",
+      "title": "Exploiting blind XXE to exfiltrate data using a malicious external DTD"
+    },
+    {
+      "n": 6,
+      "widget_id": "9f3ddc22a43e31e32c37a3cee3bfe89c7b6f352368730aebcd17a246429c83f0",
+      "url": "https://portswigger.net/web-security/xxe/blind/lab-xxe-with-data-retrieval-via-error-messages",
+      "slug": "xxe/blind/lab-xxe-with-data-retrieval-via-error-messages",
+      "title": "Exploiting blind XXE to retrieve data via error messages"
+    },
+    {
+      "n": 7,
+      "widget_id": "68bb9b0d753781beeb1bd78ec3be309bed3de2f8b62b6336db6a92593bc5daaa",
+      "url": "https://portswigger.net/web-security/xxe/lab-xinclude-attack",
+      "slug": "xxe/lab-xinclude-attack",
+      "title": "Exploiting XInclude to retrieve files"
+    },
+    {
+      "n": 8,
+      "widget_id": "5d6e610406b1df6c657e111df6297e961a822a0428f00db9f7e7276f4a671a14",
+      "url": "https://portswigger.net/web-security/xxe/lab-xxe-via-file-upload",
+      "slug": "xxe/lab-xxe-via-file-upload",
+      "title": "Exploiting XXE via image file upload"
+    },
+    {
+      "n": 9,
+      "widget_id": "9179f60d7eff1096e159e290d8f14facb04543ccc4380aec40de3f603dbd8364",
+      "url": "https://portswigger.net/web-security/xxe/blind/lab-xxe-trigger-error-message-by-repurposing-local-dtd",
+      "slug": "xxe/blind/lab-xxe-trigger-error-message-by-repurposing-local-dtd",
+      "title": "Exploiting XXE to retrieve data by repurposing a local DTD"
+    }
+  ]
+}

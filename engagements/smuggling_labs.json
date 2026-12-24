@@ -1,0 +1,180 @@
+{
+  "labs": [
+    {
+      "n": 1,
+      "widget_id": "15f066df40dd7d208e9874af7dba51ac602d94871f25ccd02692a793ebffe91f",
+      "url": "https://portswigger.net/web-security/request-smuggling/finding/lab-confirming-cl-te-via-differential-responses",
+      "slug": "request-smuggling/finding/lab-confirming-cl-te-via-differential-responses",
+      "title": "HTTP request smuggling, confirming a CL.TE vulnerability via differential responses",
+      "sol_len": 300
+    },
+    {
+      "n": 2,
+      "widget_id": "fe9ab531836f0124048451639920eb523e4374df7d3e1f492dc1985048adeae9",
+      "url": "https://portswigger.net/web-security/request-smuggling/finding/lab-confirming-te-cl-via-differential-responses",
+      "slug": "request-smuggling/finding/lab-confirming-te-cl-via-differential-responses",
+      "title": "HTTP request smuggling, confirming a TE.CL vulnerability via differential responses",
+      "sol_len": 467
+    },
+    {
+      "n": 3,
+      "widget_id": "d87789adec7383329012f5a094910fc21a7bf4958acf05f883ac78ddd12c6a37",
+      "url": "https://portswigger.net/web-security/request-smuggling/exploiting/lab-bypass-front-end-controls-cl-te",
+      "slug": "request-smuggling/exploiting/lab-bypass-front-end-controls-cl-te",
+      "title": "Exploiting HTTP request smuggling to bypass front-end security controls, CL.TE vulnerability",
+      "sol_len": 1641
+    },
+    {
+      "n": 4,
+      "widget_id": "c91df7d449cc4882b6bc0e5d19694f659acdcfba2c19706c49c67f947891d53c",
+      "url": "https://portswigger.net/web-security/request-smuggling/exploiting/lab-bypass-front-end-controls-te-cl",
+      "slug": "request-smuggling/exploiting/lab-bypass-front-end-controls-te-cl",
+      "title": "Exploiting HTTP request smuggling to bypass front-end security controls, TE.CL vulnerability",
+      "sol_len": 1333
+    },
+    {
+      "n": 5,
+      "widget_id": "9028757aac9d890a1120a8eafe6d820ba114de27c132ee12c8ae8525c9378c40",
+      "url": "https://portswigger.net/web-security/request-smuggling/exploiting/lab-reveal-front-end-request-rewriting",
+      "slug": "request-smuggling/exploiting/lab-reveal-front-end-request-rewriting",
+      "title": "Exploiting HTTP request smuggling to reveal front-end request rewriting",
+      "sol_len": 1466
+    },
+    {
+      "n": 6,
+      "widget_id": "a8d351250890095aedf20e8164b719e049e192bbc1f004e58d788778d6a7e982",
+      "url": "https://portswigger.net/web-security/request-smuggling/exploiting/lab-capture-other-users-requests",
+      "slug": "request-smuggling/exploiting/lab-capture-other-users-requests",
+      "title": "Exploiting HTTP request smuggling to capture other users' requests",
+      "sol_len": 1216
+    },
+    {
+      "n": 7,
+      "widget_id": "c76cecbb6026af05cd93ecc7a616c391e40b73d135e309388f039ecf576fcd53",
+      "url": "https://portswigger.net/web-security/request-smuggling/exploiting/lab-deliver-reflected-xss",
+      "slug": "request-smuggling/exploiting/lab-deliver-reflected-xss",
+      "title": "Exploiting HTTP request smuggling to deliver reflected XSS",
+      "sol_len": 808
+    },
+    {
+      "n": 8,
+      "widget_id": "b0bedd0f5d815c54107d42a83e72de7254aa354f2dd106e6f2d8e47679ed2f60",
+      "url": "https://portswigger.net/web-security/request-smuggling/advanced/response-queue-poisoning/lab-request-smuggling-h2-response-queue-poisoning-via-te-request-smuggling",
+      "slug": "request-smuggling/advanced/response-queue-poisoning/lab-request-smuggling-h2-response-queue-poisoning-via-te-request-smuggling",
+      "title": "Response queue poisoning via H2.TE request smuggling",
+      "sol_len": 2291
+    },
+    {
+      "n": 9,
+      "widget_id": "94fed48630d16b9adc01888e546e50f8e94c1bae77065a94140339f20303ef55",
+      "url": "https://portswigger.net/web-security/request-smuggling/advanced/lab-request-smuggling-h2-cl-request-smuggling",
+      "slug": "request-smuggling/advanced/lab-request-smuggling-h2-cl-request-smuggling",
+      "title": "H2.CL request smuggling",
+      "sol_len": 2387
+    },
+    {
+      "n": 10,
+      "widget_id": "7d452275ba41f1aa0fc50b97490ae64b428d6401c7f193516bd15466490d8e01",
+      "url": "https://portswigger.net/web-security/request-smuggling/advanced/lab-request-smuggling-h2-request-smuggling-via-crlf-injection",
+      "slug": "request-smuggling/advanced/lab-request-smuggling-h2-request-smuggling-via-crlf-injection",
+      "title": "HTTP/2 request smuggling via CRLF injection",
+      "sol_len": 2124
+    },
+    {
+      "n": 11,
+      "widget_id": "d8e66f883c0efdd6cd4ccbbf6a654382ed2d13d5277bab587aa37904d5ec4211",
+      "url": "https://portswigger.net/web-security/request-smuggling/advanced/lab-request-smuggling-h2-request-splitting-via-crlf-injection",
+      "slug": "request-smuggling/advanced/lab-request-smuggling-h2-request-splitting-via-crlf-injection",
+      "title": "HTTP/2 request splitting via CRLF injection",
+      "sol_len": 1959
+    },
+    {
+      "n": 12,
+      "widget_id": "4bad74c356692bbaab9602c955308f8a1b04cb866034f32286993566efc8cc66",
+      "url": "https://portswigger.net/web-security/request-smuggling/advanced/lab-request-smuggling-0cl-request-smuggling",
+      "slug": "request-smuggling/advanced/lab-request-smuggling-0cl-request-smuggling",
+      "title": "0.CL request smuggling",
+      "sol_len": 28
+    },
+    {
+      "n": 13,
+      "widget_id": "d886863529b141ab150f460e95da5e785eaaada66785d60da132f5f0155352e6",
+      "url": "https://portswigger.net/web-security/request-smuggling/browser/cl-0/lab-cl-0-request-smuggling",
+      "slug": "request-smuggling/browser/cl-0/lab-cl-0-request-smuggling",
+      "title": "CL.0 request smuggling",
+      "sol_len": 1917
+    },
+    {
+      "n": 14,
+      "widget_id": "ebc97abbe886e96facc0aaee856f55e2a45d4784f5d9025ffa5e994b7d8bc2bb",
+      "url": "https://portswigger.net/web-security/request-smuggling/lab-basic-cl-te",
+      "slug": "request-smuggling/lab-basic-cl-te",
+      "title": "HTTP request smuggling, basic CL.TE vulnerability",
+      "sol_len": 299
+    },
+    {
+      "n": 15,
+      "widget_id": "a6aecbc5c1d7f95e7512642a6f11fcb8c5d568f7cd57ae0ce60a08c7140583b3",
+      "url": "https://portswigger.net/web-security/request-smuggling/lab-basic-te-cl",
+      "slug": "request-smuggling/lab-basic-te-cl",
+      "title": "HTTP request smuggling, basic TE.CL vulnerability",
+      "sol_len": 555
+    },
+    {
+      "n": 16,
+      "widget_id": "417947bec9fe621dfdc11f4d622cef72b0021a6d872aa83cca70aaf532b4b592",
+      "url": "https://portswigger.net/web-security/request-smuggling/lab-obfuscating-te-header",
+      "slug": "request-smuggling/lab-obfuscating-te-header",
+      "title": "HTTP request smuggling, obfuscating the TE header",
+      "sol_len": 578
+    },
+    {
+      "n": 17,
+      "widget_id": "25d1dc76d4c49c69b12c03e8e115ea2c4ecce7048480403afd87ae4fa5196c6a",
+      "url": "https://portswigger.net/web-security/request-smuggling/exploiting/lab-perform-web-cache-poisoning",
+      "slug": "request-smuggling/exploiting/lab-perform-web-cache-poisoning",
+      "title": "Exploiting HTTP request smuggling to perform web cache poisoning",
+      "sol_len": 1622
+    },
+    {
+      "n": 18,
+      "widget_id": "2beac929d831e232f42ba851c86ef44ab27d908abcc5d78ed79a5cbc6c710a13",
+      "url": "https://portswigger.net/web-security/request-smuggling/exploiting/lab-perform-web-cache-deception",
+      "slug": "request-smuggling/exploiting/lab-perform-web-cache-deception",
+      "title": "Exploiting HTTP request smuggling to perform web cache deception",
+      "sol_len": 729
+    },
+    {
+      "n": 19,
+      "widget_id": "2c96a65b32a69545e9a98af5520a14bd4b397c70dd6b643c34c46352310b2f9b",
+      "url": "https://portswigger.net/web-security/request-smuggling/advanced/request-tunnelling/lab-request-smuggling-h2-bypass-access-controls-via-request-tunnelling",
+      "slug": "request-smuggling/advanced/request-tunnelling/lab-request-smuggling-h2-bypass-access-controls-via-request-tunnelling",
+      "title": "Bypassing access controls via HTTP/2 request tunnelling",
+      "sol_len": 2855
+    },
+    {
+      "n": 20,
+      "widget_id": "97e46bf5f67da1e25ef00c1a6414642112874ba9122dc3608c709510defce4f1",
+      "url": "https://portswigger.net/web-security/request-smuggling/advanced/request-tunnelling/lab-request-smuggling-h2-web-cache-poisoning-via-request-tunnelling",
+      "slug": "request-smuggling/advanced/request-tunnelling/lab-request-smuggling-h2-web-cache-poisoning-via-request-tunnelling",
+      "title": "Web cache poisoning via HTTP/2 request tunnelling",
+      "sol_len": 2961
+    },
+    {
+      "n": 21,
+      "widget_id": "c7e1e3ecc45431f9694ade69d2c269fdfedcff87aa2cb4525dd503090d7d467e",
+      "url": "https://portswigger.net/web-security/request-smuggling/browser/client-side-desync/lab-client-side-desync",
+      "slug": "request-smuggling/browser/client-side-desync/lab-client-side-desync",
+      "title": "Client-side desync",
+      "sol_len": 5979
+    },
+    {
+      "n": 22,
+      "widget_id": "15658ad1d00ccc9b99c99507c53dd7ec3472c9a0102ad3894e6c713f472630c8",
+      "url": "https://portswigger.net/web-security/request-smuggling/browser/pause-based-desync/lab-server-side-pause-based-request-smuggling",
+      "slug": "request-smuggling/browser/pause-based-desync/lab-server-side-pause-based-request-smuggling",
+      "title": "Server-side pause-based request smuggling",
+      "sol_len": 3345
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "labs": [
+    {
+      "n": 1,
+      "widget_id": "ce814bae27379e097e9d714cfb763781f05932d2b95c2b194386687a89f6e2ac",
+      "url": "https://portswigger.net/web-security/dom-based/controlling-the-web-message-source/lab-dom-xss-using-web-messages",
+      "slug": "dom-based/controlling-the-web-message-source/lab-dom-xss-using-web-messages",
+      "title": "DOM XSS using web messages"
+    },
+    {
+      "n": 2,
+      "widget_id": "887f00fbadc4a46fc79d4827ebd012b3ba4d52ba2fef5b09a0a8b9a30a42a6de",
+      "url": "https://portswigger.net/web-security/dom-based/controlling-the-web-message-source/lab-dom-xss-using-web-messages-and-a-javascript-url",
+      "slug": "dom-based/controlling-the-web-message-source/lab-dom-xss-using-web-messages-and-a-javascript-url",
+      "title": "DOM XSS using web messages and a JavaScript URL"
+    },
+    {
+      "n": 3,
+      "widget_id": "912c5f0d3d0d2905771da05ad007fd099d6fcd364cf93d4a3b855d2d64bdcaac",
+      "url": "https://portswigger.net/web-security/dom-based/controlling-the-web-message-source/lab-dom-xss-using-web-messages-and-json-parse",
+      "slug": "dom-based/controlling-the-web-message-source/lab-dom-xss-using-web-messages-and-json-parse",
+      "title": "DOM XSS using web messages and JSON.parse"
+    },
+    {
+      "n": 4,
+      "widget_id": "67ab900d88bcd094478d14d157338de5bf87302c124c802219a8ef29a4a65e0f",
+      "url": "https://portswigger.net/web-security/dom-based/open-redirection/lab-dom-open-redirection",
+      "slug": "dom-based/open-redirection/lab-dom-open-redirection",
+      "title": "DOM-based open redirection"
+    },
+    {
+      "n": 5,
+      "widget_id": "a248974a24dd4abd637f526afb96bb349d49b2ad790756b97c46f47203781c6a",
+      "url": "https://portswigger.net/web-security/dom-based/cookie-manipulation/lab-dom-cookie-manipulation",
+      "slug": "dom-based/cookie-manipulation/lab-dom-cookie-manipulation",
+      "title": "DOM-based cookie manipulation"
+    },
+    {
+      "n": 6,
+      "widget_id": "992c042f1d4d37ec3fc36d4dd46f47d9769928fd769e125ae22c02fbf99177b4",
+      "url": "https://portswigger.net/web-security/dom-based/dom-clobbering/lab-dom-xss-exploiting-dom-clobbering",
+      "slug": "dom-based/dom-clobbering/lab-dom-xss-exploiting-dom-clobbering",
+      "title": "Exploiting DOM clobbering to enable XSS"
+    },
+    {
+      "n": 7,
+      "widget_id": "4d27a0ebb9fa4e9a66754f25ebbaca6772f085e601b714356dc4437a47e3efdc",
+      "url": "https://portswigger.net/web-security/dom-based/dom-clobbering/lab-dom-clobbering-attributes-to-bypass-html-filters",
+      "slug": "dom-based/dom-clobbering/lab-dom-clobbering-attributes-to-bypass-html-filters",
+      "title": "Clobbering DOM attributes to bypass HTML filters"
+    }
+  ]
+}
