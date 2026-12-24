@@ -18,6 +18,6 @@ Camty manages scope, audit logs, and reports for authorized security assessments
 - `browser-action` gained a `hover` action and records alert/print dialogs; `evidence-read` can read `browser-session-*.json` in the engagement directory.
 - Verify probes now match raw JSON response bodies and tolerate quote/whitespace variants, fixing false negatives on responses like `{"correct":true}`.
 
-[![Full regression: 605 tests passed](https://img.shields.io/badge/tests-605%20passed-brightgreen)](CHANGES.md)
+[![Full regression: 609 tests passed](https://img.shields.io/badge/tests-609%20passed-brightgreen)](CHANGES.md)
 
-Full regression: `python -m pytest tests/ -q` → 605-test self check passed (1 skipped); this branch contains 37 suites. The 605 tests (full suite) passed on Windows.
+Full regression: `python -m pytest tests/ -q` → 609-test self check passed (1 skipped); this branch contains 37 suites. The 609 tests (full suite) passed on Windows.

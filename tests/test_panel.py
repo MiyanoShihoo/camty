@@ -175,6 +175,63 @@ class TestPanelAuthAndSSE(unittest.TestCase):
         self.assertIn("engine", payload["state"])
 
 
+class TestPanelLoginPage(unittest.TestCase):
+    """/login 登录页 + /api/login 校验（登录入口免 Bearer，其余 /api/* 仍 fail-secure）。"""
+
+    def setUp(self):
+        import os
+
+        from fastapi.testclient import TestClient
+
+        self.tmp = tempfile.mkdtemp()
+        self.eng = make_eng(self.tmp)
+        os.environ["CAMTY_VAULT"] = str(Path(self.tmp) / "keys.json")
+        os.environ.pop("CAMTY_PANEL_TOKEN", None)
+        from camty.api import app as app_mod
+
+        app_mod._reset_panel_token_for_tests()
+        self.token = app_mod._panel_token()
+        self.client = TestClient(app_mod.app)
+        self.app_mod = app_mod
+
+    def tearDown(self):
+        import os
+
+        os.environ.pop("CAMTY_PANEL_TOKEN", None)
+        self.app_mod._reset_panel_token_for_tests()
+
+    def test_login_page_served_without_token(self):
+        resp = self.client.get("/login")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/html", resp.headers["content-type"])
+        self.assertIn("访问令牌", resp.text)
+        self.assertIn("/api/login", resp.text)
+
+    def test_api_login_accepts_valid_token_and_rejects_bad(self):
+        resp = self.client.post("/api/login", json={"token": self.token})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
+        resp = self.client.post("/api/login", json={"token": "wrong"})
+        self.assertEqual(resp.status_code, 401)
+        resp = self.client.post("/api/login", json={"token": ""})
+        self.assertEqual(resp.status_code, 401)
+        resp = self.client.post("/api/login", json={"token": "密码1324"})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_api_login_is_only_unauthenticated_api_route(self):
+        resp = self.client.get("/api/engagements")
+        self.assertEqual(resp.status_code, 401)
+        resp = self.client.get("/api/usage")
+        self.assertEqual(resp.status_code, 401)
+        resp = self.client.get("/api/engagements", headers={"Authorization": f"Bearer {self.token}"})
+        self.assertEqual(resp.status_code, 200)
+
+    def test_panel_page_redirects_when_no_token_and_logout_exists(self):
+        page = self.app_mod._PAGE
+        self.assertIn("location.replace('/login')", page)
+        self.assertIn("sessionStorage.removeItem('camty_token')", page)
+
+
 class TestPanelAuthFailSecure(unittest.TestCase):
     """P0-3：未设 CAMTY_PANEL_TOKEN 时自动生成随机 token 并强制鉴权（fail-secure）。
 
@@ -531,12 +588,18 @@ class TestPanelXssHardening(unittest.TestCase):
         ("r.verdict==='fixed' ? '<span style=\"color:#2ecc71\">已修复</span>' :"
          " r.verdict==='reproduced' ? '<span style=\"color:#e74c3c\">仍可复现</span>' : '无法确认'"): "静态字面量三元",
         "Object.hasOwn(colors, hit.kind) ? colors[hit.kind] : '#fff'": "固定色板查表（Object.hasOwn 守卫原型链）",
+        # 仪表盘统计卡 / 卡片计数：纯计数
+        "(cov.tested||0)": "计数",
+        "(cov.total||0)": "计数",
+        "(d.findings||[]).length": "计数",
+        "(d.items||[]).length": "计数",
+        "(d.entries||[]).length": "计数",
     }
     # 期望清点：esc() 包裹处数 / 白名单命中处数（新增插值必须显式归类，防止漏包）
-    # 当前清点：117 处插值 = 77 处 esc() + 40 处白名单（计数 20、sev 内部/调用点 4、
+    # 当前清点：124 处插值 = 77 处 esc() + 47 处白名单（计数 25、sev 内部/调用点 4、
     # 行构造变量 13、静态字面量三元/查表 3）
     ESC_COUNT = 77
-    WHITELIST_COUNT = 40
+    WHITELIST_COUNT = 47
 
     def test_no_bare_interpolations(self):
         page = _panel_page()

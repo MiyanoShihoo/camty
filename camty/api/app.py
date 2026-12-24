@@ -66,7 +66,7 @@ def _reset_panel_token_for_tests() -> None:
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     """/api/* 需要 Bearer token（或 ?token=，SSE 用）；token 见 _panel_token（fail-secure）。"""
-    if request.url.path.startswith("/api/"):
+    if request.url.path.startswith("/api/") and request.url.path != "/api/login":
         token = _panel_token()
         auth = request.headers.get("Authorization", "")
         supplied = auth[7:].strip() if auth.startswith("Bearer ") else ""
@@ -490,41 +490,115 @@ def get_report(name: str):
 
 _PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; frame-ancestors 'none'">
-<title>Camty 面板</title><style>
-body{font-family:'Segoe UI',system-ui,sans-serif;margin:0;background:#0f1117;color:#e8e8e8}
-header{padding:12px 20px;background:#161a23;border-bottom:1px solid #2a2f3d;display:flex;gap:16px;align-items:center}
-header h1{font-size:18px;margin:0;color:#c0392b}
-nav{display:flex;gap:8px;flex-wrap:wrap}
-nav button{background:#1e2430;color:#e8e8e8;border:1px solid #2a2f3d;padding:6px 14px;border-radius:6px;cursor:pointer}
-nav button.active{background:#c0392b;border-color:#c0392b}
-main{padding:20px;display:grid;gap:16px}
-.card{background:#161a23;border:1px solid #2a2f3d;border-radius:10px;padding:16px}
-.card h2{margin:0 0 12px;font-size:15px;color:#9fb3c8}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{border-bottom:1px solid #232a38;padding:6px 8px;text-align:left}
-th{color:#9fb3c8;font-weight:600}
-.badge{padding:1px 8px;border-radius:10px;font-size:11px;color:#fff}
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Camty 控制台</title><style>
+:root{--bg:#0a0c11;--side:#0e1118;--panel:#12161f;--panel-2:#171c28;--border:#1f2636;--border-2:#2a3347;--text:#e7eaf1;--muted:#8a93a8;--dim:#5f677b;--accent:#e5484d;--accent-2:#ff6369;--ok:#2ecc71;--warn:#e67e22}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
+.shell{display:flex;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;flex:0 0 218px;display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--border);padding:18px 12px 14px}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 8px 16px;border-bottom:1px solid var(--border);margin-bottom:12px}
+.brand-logo{margin:0;padding:0;background:none;border:0;overflow:visible;max-height:none;font-family:'Cascadia Code',Consolas,monospace;font-size:5.5px;line-height:1.05;color:var(--accent);white-space:pre}
+.brand b{display:block;font-size:13px;letter-spacing:.14em}
+.brand span{display:block;font-size:10.5px;color:var(--dim);margin-top:2px}
+nav{display:flex;flex-direction:column;gap:2px;flex:1}
+nav button{display:flex;align-items:center;gap:9px;width:100%;background:transparent;border:0;color:var(--muted);font-size:13px;font-family:inherit;text-align:left;padding:9px 10px;border-radius:8px;cursor:pointer;transition:.12s}
+nav button i{font-style:normal;width:16px;text-align:center;font-size:13px;opacity:.85}
+nav button:hover{background:var(--panel);color:var(--text)}
+nav button.active{background:rgba(229,72,77,.13);color:#ff9a9d}
+nav button.active i{color:var(--accent-2)}
+.side-foot{border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.engine-pill{font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:7px;padding:2px 8px}
+.engine-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+.engine-pill.running .dot{background:var(--ok);box-shadow:0 0 8px rgba(46,204,113,.7)}
+.engine-pill.error .dot{background:var(--accent)}
+.ghost{background:transparent;border:1px solid var(--border);color:var(--muted);font-size:12px;font-family:inherit;padding:7px 10px;border-radius:8px;cursor:pointer;transition:.12s}
+.ghost:hover{border-color:var(--border-2);color:var(--text)}
+.main-wrap{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;padding:12px 22px;background:rgba(10,12,17,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+.eng-pick{display:flex;align-items:center;gap:8px}
+.eng-pick label{font-size:11.5px;color:var(--dim);letter-spacing:.06em}
+select{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:8px 10px;border-radius:8px;font-size:13px;font-family:inherit;max-width:320px;outline:none}
+select:focus{border-color:rgba(229,72,77,.6)}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+#steerInput{width:230px;background:var(--panel);color:var(--text);border:1px solid var(--border);padding:8px 11px;border-radius:8px;font-size:12.5px;font-family:inherit;outline:none}
+#steerInput:focus{border-color:rgba(229,72,77,.6)}
+.primary{background:var(--accent);border:0;color:#fff;font-size:13px;font-weight:600;font-family:inherit;padding:8px 14px;border-radius:8px;cursor:pointer;transition:.12s}
+.primary:hover{background:var(--accent-2)}
+.primary:disabled{opacity:.55;cursor:not-allowed}
+main{padding:22px;display:grid;gap:16px;align-content:start}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px 18px}
+.card h2{margin:0 0 12px;font-size:13px;font-weight:600;color:#aeb7cb;letter-spacing:.03em;display:flex;align-items:center;gap:8px}
+.card h2 .count{font-size:11px;color:var(--dim);font-weight:500;background:var(--panel-2);border:1px solid var(--border);border-radius:999px;padding:1px 8px}
+.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.stat{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.stat .k{font-size:11.5px;color:var(--dim);letter-spacing:.05em;margin-bottom:6px}
+.stat .v{font-size:24px;font-weight:650;letter-spacing:-.01em}
+.stat .s{font-size:11.5px;color:var(--muted);margin-top:3px}
+.grid2{display:grid;grid-template-columns:1.25fr 1fr;gap:16px}
+.grid2.eq{grid-template-columns:1fr 1fr}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{border-bottom:1px solid var(--border);padding:8px 8px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:11.5px;letter-spacing:.04em;text-transform:uppercase}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:rgba(255,255,255,.02)}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;color:#fff}
 .high{background:#e74c3c}.critical{background:#c0392b}.medium{background:#e67e22}.low{background:#f39c12}.info{background:#7f8c8d}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-select,button.run{background:#1e2430;color:#e8e8e8;border:1px solid #2a2f3d;padding:6px 10px;border-radius:6px}
-#toast{position:fixed;bottom:20px;right:20px;background:#c0392b;padding:10px 16px;border-radius:8px;display:none}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;background:var(--panel-2);border:1px solid var(--border);color:var(--muted)}
+pre{font-family:'Cascadia Code',Consolas,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word;background:#0b0e14;border:1px solid var(--border);padding:10px 12px;border-radius:8px;margin:0;max-height:420px;overflow:auto}
+code{font-family:'Cascadia Code',Consolas,monospace;font-size:11px;color:#c8cfdd}
+#toast{position:fixed;bottom:22px;right:22px;z-index:20;background:#1c2230;border:1px solid var(--border-2);color:var(--text);padding:10px 15px;border-radius:9px;font-size:12.5px;display:none;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.muted{color:var(--muted)}
+.empty{color:var(--dim);font-size:12.5px;padding:10px 2px}
+.row-actions{display:flex;gap:8px;align-items:center}
+.ask-box{display:flex;gap:8px}
+.ask-box input{flex:1;background:var(--panel-2);color:var(--text);border:1px solid var(--border);padding:8px 11px;border-radius:8px;font-size:12.5px;font-family:inherit;outline:none}
+.ask-box input:focus{border-color:rgba(229,72,77,.6)}
+.live-item{font-size:12px;color:var(--muted);padding:4px 0;border-bottom:1px dashed var(--border)}
+.live-item:last-child{border-bottom:0}
+@media (max-width:1100px){.stat-grid{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}}
+@media (max-width:860px){.sidebar{display:none}#steerInput{width:150px}}
 </style></head><body>
-<header><h1>Camty 交战面板</h1>
-<select id="engSel"></select>
-<nav>
-<button data-tab="dash" class="active">仪表盘</button>
-<button data-tab="ledger">台账</button>
-<button data-tab="assets">资产图</button>
-<button data-tab="graph">探索图</button>
-<button data-tab="todo">攻击链</button>
-<button data-tab="traffic">流量</button>
-<button data-tab="activity">过程</button>
-<button data-tab="usage">用量</button>
-</nav>
-<input id="steerInput" placeholder="跑动中转向指令（人在环路）…" style="flex:1;min-width:180px;background:#1e2430;color:#e8e8e8;border:1px solid #2a2f3d;padding:6px 10px;border-radius:6px">
-<button class="run" id="engineBtn">▶ 启动引擎</button>
-</header>
-<main id="main"></main><div id="toast"></div>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <pre class="brand-logo">   ▄▄█▄    ▄▄▄   ▄▄▄  ▄▄  ▄▄▄▄▄▄ ▄▄  ▄▄
+  ▄████▄   ███   ███ ███  █████▀ ██ ▄█▀
+  ██  ▀   ████   ███▄███   ██     ███▀
+ ██       █▀██   ██████▀   ██     ██▀
+ ██  █▄  █████  ██▀████    ██     ██
+ █████▀ ▄█▀▀██  ██ █▀██   ▄█▀     ██
+  ▀█▀▀  ▀▀  ▀▀  ▀▀ ▀ ▀▀   ▀▀      ▀▀</pre>
+      <div><b>CAMTY</b><span>红队交战工作台</span></div>
+    </div>
+    <nav id="nav">
+      <button data-tab="dash" class="active"><i>◈</i>仪表盘</button>
+      <button data-tab="ledger"><i>▤</i>台账</button>
+      <button data-tab="assets"><i>⬡</i>资产图</button>
+      <button data-tab="graph"><i>◉</i>探索图</button>
+      <button data-tab="todo"><i>⛓</i>攻击链</button>
+      <button data-tab="traffic"><i>⇄</i>流量</button>
+      <button data-tab="activity"><i>≋</i>过程</button>
+      <button data-tab="usage"><i>◔</i>用量</button>
+    </nav>
+    <div class="side-foot">
+      <div class="engine-pill" id="enginePill"><span class="dot"></span><span id="enginePillText">引擎 idle</span></div>
+      <button class="ghost" id="logoutBtn">退出登录</button>
+    </div>
+  </aside>
+  <div class="main-wrap">
+    <header class="topbar">
+      <div class="eng-pick"><label>交战</label><select id="engSel"></select></div>
+      <div class="top-actions">
+        <input id="steerInput" placeholder="跑动中转向指令（人在环路）…">
+        <button class="primary" id="engineBtn">▶ 启动引擎</button>
+      </div>
+    </header>
+    <main id="main"></main>
+  </div>
+</div>
+<div id="toast"></div>
 <script>
 let eng = '';
 let evtSource = null;
@@ -534,16 +608,17 @@ function esc(v){
     c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function engURL(p){ return '/api/engagements/' + encodeURIComponent(eng) + p; }
+function logout(){
+  sessionStorage.removeItem('camty_token');
+  location.replace('/login');
+}
 async function api(path, opts){
   opts = opts || {};
   opts.headers = Object.assign({}, opts.headers || {});
   const token = sessionStorage.getItem('camty_token') || '';
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
   const r = await fetch(path, opts);
-  if (r.status === 401){
-    const t = prompt('面板需要鉴权（CAMTY_PANEL_TOKEN）：');
-    if (t){ sessionStorage.setItem('camty_token', t); return api(path, opts); }
-  }
+  if (r.status === 401){ logout(); throw new Error('unauthorized'); }
   return r.json();
 }
 async function loadEngs(){
@@ -552,38 +627,53 @@ async function loadEngs(){
   eng = $('#engSel').value || '';
 }
 $('#engSel').onchange = () => { eng = $('#engSel').value; render(); };
+$('#logoutBtn').onclick = logout;
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));
   b.classList.add('active'); render();
 });
 function sev(s){ s = esc(s); return `<span class="badge ${s}">${s}</span>`; }  // esc 内移：调用点漏包也不再裸插
 function toast(msg){ const box=$('#toast'); box.textContent=msg; box.style.display='block'; setTimeout(()=>box.style.display='none', 3000); }
+function setEnginePill(state){
+  const pill = $('#enginePill'); if (!pill) return;
+  pill.classList.remove('running','error');
+  if (state==='running') pill.classList.add('running');
+  if (state==='error') pill.classList.add('error');
+  const t = $('#enginePillText'); if (t) t.textContent = '引擎 ' + (state||'idle');
+}
 async function render(){
   if(!eng) return;
   const tab = document.querySelector('nav button.active').dataset.tab;
   const main = $('#main');
   if(tab==='dash'){
     const d = await api(engURL('/dashboard'));
+    setEnginePill(d.engine.status||'idle');
     const findingRows = (d.findings||[]).slice(0,15).map(f=>`<tr><td>${esc(f.id)}</td><td>${sev(f.severity)}</td>
         <td>${esc(f.target)}</td><td>${esc(f.detail)}</td><td>${esc(f.verified?'✓':'—')}</td></tr>`).join('');
     const assetRows = Object.entries(d.assets.by_kind||{}).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v.total}</td><td>${v.tested}</td></tr>`).join('');
     const todoRows = (d.todolist||[]).map(t=>`<tr><td>${esc(t.item_id)}</td><td>${esc(t.status)}</td><td>${esc(t.title)}</td><td>${esc((t.depends_on||[]).join(','))}</td></tr>`).join('');
+    const cov = d.assets.coverage || {};
     main.innerHTML = `
+    <div class="stat-grid">
+      <div class="stat"><div class="k">发现</div><div class="v">${d.findings.length}</div><div class="s">证据台账条目</div></div>
+      <div class="stat"><div class="k">资产覆盖</div><div class="v">${(cov.tested||0)}/${(cov.total||0)}</div><div class="s">已测 / 总数</div></div>
+      <div class="stat"><div class="k">流量</div><div class="v">${d.traffic.requests}</div><div class="s">${Object.keys(d.traffic.hosts||{}).length} 台主机</div></div>
+      <div class="stat"><div class="k">引擎</div><div class="v">${esc(d.engine.status||'idle')}</div><div class="s">复测 ${esc(d.retest.status||'idle')}</div></div>
+    </div>
     <div class="grid2">
-      <div class="card"><h2>发现（${d.findings.length}）</h2>
+      <div class="card"><h2>发现 <span class="count">${d.findings.length}</span></h2>
         <table><tr><th>ID</th><th>级别</th><th>目标</th><th>详情</th><th>验证</th></tr>
         ${findingRows}</table></div>
       <div class="card"><h2>资产覆盖</h2>
         <table><tr><th>类型</th><th>总数</th><th>已测</th></tr>
         ${assetRows}
         </table>
-        <h2 style="margin-top:14px">流量</h2><p>${d.traffic.requests} 笔请求，${Object.keys(d.traffic.hosts||{}).length} 主机</p>
-        <h2 style="margin-top:14px">血缘链</h2><pre style="font-size:12px;white-space:pre-wrap">${esc(d.lineage||'（无）')}</pre></div>
+        <h2 style="margin-top:16px">血缘链</h2><pre>${esc(d.lineage||'（无）')}</pre></div>
     </div>
-    <div class="card"><h2>攻击链（todolist）</h2>
+    <div class="card"><h2>攻击链 <span class="count">todolist</span></h2>
       <table><tr><th>ID</th><th>状态</th><th>步骤</th><th>前置</th></tr>
       ${todoRows}</table></div>
-    <div class="card"><h2>实时活动流（SSE，引擎 ${esc(d.engine.status||'idle')} / 复测 ${esc(d.retest.status||'idle')}）</h2>
+    <div class="card"><h2>实时活动流 <span class="count">SSE</span></h2>
       <div id="live-activity"></div></div>`;
   } else if(tab==='ledger'){
     const [d, rt] = await Promise.all([
@@ -598,16 +688,16 @@ async function render(){
       <td>${esc(f.target)}</td><td>${esc(f.detail)}</td><td>${esc((f.derived_from||[]).join('←'))}</td>
       <td>${esc(f.verified?'✓':'—')}</td>
       <td>${f.disposal==='fixed' ? '<span style="color:#2ecc71">已修复</span>' : '开放'}</td>
-      <td><code style="font-size:11px">${esc(f.evidence||'')}</code></td>
-      <td><button class="run" data-retest="${esc(f.id)}" ${esc(session.status==='running'?'disabled':'')}>复测</button></td></tr>`).join('');
+      <td><code>${esc(f.evidence||'')}</code></td>
+      <td><button class="primary" data-retest="${esc(f.id)}" ${esc(session.status==='running'?'disabled':'')}>复测</button></td></tr>`).join('');
     const recordRows = (rt.records||[]).map(r=>`<tr><td>${esc(r.id)}</td><td>${esc(r.created_ts)}</td><td>${esc(r.finding_id)}</td>
       <td>${r.verdict==='fixed' ? '<span style="color:#2ecc71">已修复</span>' : r.verdict==='reproduced' ? '<span style="color:#e74c3c">仍可复现</span>' : '无法确认'}</td>
       <td>${esc((r.summary||'').slice(0,120))}</td></tr>`).join('') || '<tr><td colspan="5">（暂无）</td></tr>';
-    main.innerHTML = `<div class="card"><h2>证据台账</h2>
-      <p id="retest-status" style="font-size:12px;color:#9fb3c8">${esc(retestLine)}</p>
+    main.innerHTML = `<div class="card"><h2>证据台账 <span class="count">${(d.findings||[]).length}</span></h2>
+      <p id="retest-status" class="muted" style="font-size:12px">${esc(retestLine)}</p>
       <table><tr><th>ID</th><th>类型</th><th>级别</th><th>目标</th><th>详情</th><th>血缘</th><th>验证</th><th>处置</th><th>证据</th><th></th></tr>
       ${findingRows}</table></div>
-    <div class="card"><h2>复测历史（${(rt.records||[]).length}）</h2>
+    <div class="card"><h2>复测历史 <span class="count">${(rt.records||[]).length}</span></h2>
       <table><tr><th>#</th><th>时间</th><th>漏洞</th><th>结论</th><th>总结</th></tr>
       ${recordRows}</table></div>`;
     document.querySelectorAll('button[data-retest]').forEach(b => b.onclick = async () => {
@@ -623,10 +713,10 @@ async function render(){
     const d = await api(engURL('/assets'));
     const row = a => `<tr><td>${esc(a.kind)}</td><td>${esc(a.value)}</td><td>${esc(a.tested?'✓ 已测':'○ 未测')}</td><td>${esc(a.source||'')}</td></tr>`;
     const assetTreeRows = (d.tree||[]).flatMap(t=>[row(t),...(t.children||[]).flatMap(c=>[row(c),...(c.children||[]).map(g=>row(g))])]).join('');
-    main.innerHTML = `<div class="grid2">
-      <div class="card"><h2>覆盖图（${(d.coverage.tested||0)}/${d.coverage.total||0}，点节点看详情）</h2>
-        <canvas id="fdg" width="720" height="480" style="background:#0d1017;width:100%"></canvas>
-        <div id="fdg-detail" style="margin-top:8px;font-size:12px;color:#9fb3c8"></div></div>
+    main.innerHTML = `<div class="grid2 eq">
+      <div class="card"><h2>覆盖图 <span class="count">${(d.coverage.tested||0)}/${d.coverage.total||0}</span></h2>
+        <canvas id="fdg" width="720" height="480" style="background:#0b0e14;border:1px solid #1f2636;border-radius:8px;width:100%"></canvas>
+        <div id="fdg-detail" class="muted" style="margin-top:8px;font-size:12px"></div></div>
       <div class="card"><h2>资产表</h2>
       <table><tr><th>类型</th><th>值</th><th>状态</th><th>来源</th></tr>
       ${assetTreeRows}</table></div></div>`;
@@ -634,46 +724,46 @@ async function render(){
   } else if(tab==='traffic'){
     const d = await api(engURL('/traffic/entries?offset=0&limit=100'));
     const trafficRows = (d.entries||[]).map((e,i)=>`<tr data-i="${i}"><td>${esc(e.ts||'')}</td><td>${esc(e.host||'')}</td>
-      <td>${esc(e.method||'')}</td><td style="max-width:200px;overflow:hidden">${esc((e.path||'').slice(0,40))}</td>
+      <td>${esc(e.method||'')}</td><td style="max-width:220px;overflow:hidden">${esc((e.path||'').slice(0,40))}</td>
       <td>${esc(e.status??'')}</td><td>${esc(e.resp_bytes??'')}</td></tr>`).join('');
-    main.innerHTML = `<div class="card"><h2>流量回放（${d.total||0} 笔，点行展开）</h2>
+    main.innerHTML = `<div class="card"><h2>流量回放 <span class="count">${d.total||0}</span></h2>
       <table><tr><th>时间</th><th>主机</th><th>方法</th><th>路径</th><th>状态</th><th>字节</th></tr>${trafficRows}</table>
       <div id="traffic-detail" style="margin-top:10px"></div></div>`;
     document.querySelectorAll('#traffic-detail') && document.querySelectorAll('table tr[data-i]').forEach(tr => tr.onclick = () => {
       const e = d.entries[+tr.dataset.i];
       document.getElementById('traffic-detail').innerHTML =
-        `<h2 style="color:#e74c3c">请求</h2><pre style="font-size:12px;white-space:pre-wrap;background:#0d1017;padding:8px;border-radius:6px">${esc(JSON.stringify(e.req_headers||{},null,1))}
+        `<h2 style="color:#ff8b8f">请求</h2><pre>${esc(JSON.stringify(e.req_headers||{},null,1))}
 ${esc((e.req_body||'').slice(0,2000))}</pre>`+
-        `<h2 style="color:#e74c3c">响应 ${esc(e.status)}</h2><pre style="font-size:12px;white-space:pre-wrap;background:#0d1017;padding:8px;border-radius:6px">${esc(JSON.stringify(e.resp_headers||{},null,1))}
+        `<h2 style="color:#ff8b8f;margin-top:10px">响应 ${esc(e.status)}</h2><pre>${esc(JSON.stringify(e.resp_headers||{},null,1))}
 ${esc((e.resp_body||'').slice(0,3000))}</pre>`;
     });
   } else if(tab==='graph'){
     const d = await api(engURL('/graph'));
     const nodeRows = (d.nodes||[]).map(n=>`<tr><td>${esc(n.node_id)}</td><td>${esc(n.kind)}</td><td>${esc(n.status)}</td><td>${esc(n.title)}</td><td>${esc(n.updated_ts||'')}</td></tr>`).join('');
     const edgeRows = (d.edges||[]).map(e=>`<tr><td>${esc(e.src)}</td><td>${esc(e.relation)}</td><td>${esc(e.dst)}</td></tr>`).join('');
-    main.innerHTML = `<div class="card"><h2>探索图（${(d.nodes||[]).length} 节点 / ${(d.edges||[]).length} 边）</h2>
+    main.innerHTML = `<div class="card"><h2>探索图 <span class="count">${(d.nodes||[]).length} 节点 / ${(d.edges||[]).length} 边</span></h2>
       <table><tr><th>节点</th><th>类型</th><th>状态</th><th>标题</th><th>时间</th></tr>
       ${nodeRows}</table>
-      <h2 style="margin-top:14px">血缘边</h2>
+      <h2 style="margin-top:16px">血缘边</h2>
       <table><tr><th>源</th><th>关系</th><th>目标</th></tr>
       ${edgeRows}</table></div>`;
   } else if(tab==='todo'){
     const d = await api(engURL('/todolist'));
     const todoRows = (d.items||[]).map(t=>`<tr><td>${esc(t.item_id)}</td><td>${esc(t.status)}</td><td>${esc(t.title)}</td>
       <td>${esc((t.depends_on||[]).join(','))}</td><td>${esc(t.intent_id||'')}</td><td>${esc(t.note||'')}</td></tr>`).join('');
-    main.innerHTML = `<div class="card"><h2>攻击链 todolist</h2>
+    main.innerHTML = `<div class="card"><h2>攻击链 <span class="count">${(d.items||[]).length}</span></h2>
       <table><tr><th>ID</th><th>状态</th><th>步骤</th><th>前置</th><th>意图</th><th>备注</th></tr>
       ${todoRows}</table></div>`;
   } else if(tab==='activity'){
     const d = await api(engURL('/activity?tail=200'));
     const activityRows = (d.entries||[]).map(a=>`<tr><td>${esc(a.id)}</td><td>${esc(a.node_id||'')}</td><td>${esc(a.step)}</td>
       <td>${esc(a.tool)}</td><td style="font-size:12px">${esc((a.result_digest||'').slice(0,120))}</td></tr>`).join('');
-    main.innerHTML = `<div class="card"><h2>侧问（跑动中提问，只读不干扰主流程）</h2>
-      <div style="display:flex;gap:8px">
-      <input id="askInput" placeholder="问点什么…如「现在最严重的发现是什么」" style="flex:1;background:#1e2430;color:#e8e8e8;border:1px solid #2a2f3d;padding:6px 10px;border-radius:6px">
-      <button class="run" id="askBtn">提问</button></div>
+    main.innerHTML = `<div class="card"><h2>侧问 <span class="count">跑动中提问，只读不干扰主流程</span></h2>
+      <div class="ask-box">
+      <input id="askInput" placeholder="问点什么…如「现在最严重的发现是什么」">
+      <button class="primary" id="askBtn">提问</button></div>
       <div id="ask-answer" style="margin-top:8px;white-space:pre-wrap;font-size:13px"></div></div>
-    <div class="card"><h2>执行过程（跨意图检索可用 evidence-search 适配器）</h2>
+    <div class="card"><h2>执行过程 <span class="count">${(d.entries||[]).length}</span></h2>
       <table><tr><th>#</th><th>意图</th><th>步</th><th>工具</th><th>结果摘要</th></tr>
       ${activityRows}</table></div>`;
     const doAsk = async () => {
@@ -692,8 +782,8 @@ ${esc((e.resp_body||'').slice(0,3000))}</pre>`;
       <td>${v.errors}</td><td>${(v.prompt_tokens||0).toLocaleString()}</td><td>${(v.completion_tokens||0).toLocaleString()}</td></tr>`).join('') || '<tr><td colspan="5">（暂无调用）</td></tr>';
     const recentRows = (d.recent||[]).map(r=>`<tr><td>${esc(r.ts)}</td><td>${esc(r.role)}</td><td>${esc(r.provider)}/${esc(r.model)}</td>
       <td>${esc(r.prompt_tokens)}/${esc(r.completion_tokens)}</td><td>${esc(r.ok ? '✓' : '✗ ' + (r.error||'').slice(0,40))}</td></tr>`).join('') || '<tr><td colspan="5">（暂无）</td></tr>';
-    main.innerHTML = `<div class="card"><h2>LLM 用量</h2>
-      <p>调用 ${t.calls||0} 次（失败 ${t.errors||0}）· prompt ${(t.prompt_tokens||0).toLocaleString()} tok · completion ${(t.completion_tokens||0).toLocaleString()} tok</p>
+    main.innerHTML = `<div class="card"><h2>LLM 用量 <span class="count">${t.calls||0} 次调用</span></h2>
+      <p class="muted" style="font-size:12.5px">调用 ${t.calls||0} 次（失败 ${t.errors||0}）· prompt ${(t.prompt_tokens||0).toLocaleString()} tok · completion ${(t.completion_tokens||0).toLocaleString()} tok</p>
       <table><tr><th>Provider</th><th>调用</th><th>失败</th><th>prompt tok</th><th>completion tok</th></tr>
       ${providerRows}</table></div>
     <div class="card"><h2>最近调用</h2>
@@ -710,10 +800,11 @@ function subscribeEvents(tab){
   evtSource = new EventSource(url);
   evtSource.onmessage = ev => {
     const data = JSON.parse(ev.data);
+    if (data.state) setEnginePill(data.state.engine||'idle');
     const box = document.getElementById('live-activity');
     if (box && (data.activity||[]).length){
       box.innerHTML = (data.activity||[]).slice(-8).map(a =>
-        `<div style="font-size:12px;color:#9fb3c8">[${esc(a.ts)}] ${esc(a.node_id||'')} ${esc(a.tool)}: ${esc((a.result_digest||'').slice(0,90))}</div>`
+        `<div class="live-item">[${esc(a.ts)}] ${esc(a.node_id||'')} ${esc(a.tool)}: ${esc((a.result_digest||'').slice(0,90))}</div>`
       ).join('') + box.innerHTML.split('</div>').slice(0, 24).join('</div>');
     }
   };
@@ -753,7 +844,7 @@ function renderFDG(tree){
       const dx=b.x-a.x, dy=b.y-a.y, d=Math.sqrt(dx*dx+dy*dy)||1;
       const f=(d-60)*0.02; a.vx+=dx/d*f; a.vy+=dy/d*f; b.vx-=dx/d*f; b.vy-=dy/d*f; });
     ctx.clearRect(0,0,720,480);
-    links.forEach(([s,t2])=>{ ctx.strokeStyle='#2a2f3d'; ctx.beginPath();
+    links.forEach(([s,t2])=>{ ctx.strokeStyle='#2a3347'; ctx.beginPath();
       ctx.moveTo(nodes[s].x,nodes[s].y); ctx.lineTo(nodes[t2].x,nodes[t2].y); ctx.stroke(); });
     nodes.forEach(n=>{ n.x+=n.vx*0.85; n.y+=n.vy*0.85; n.vx*=0.85; n.vy*=0.85;
       ctx.beginPath(); ctx.arc(n.x,n.y, n.kind==='endpoint'?3:6, 0, 7);
@@ -772,9 +863,131 @@ function renderFDG(tree){
       `<b style="color:${Object.hasOwn(colors, hit.kind) ? colors[hit.kind] : '#fff'}">${esc(hit.kind)}</b> ${esc(hit.value)} ${esc(hit.tested?'✓ 已测':'○ 未测')} ${esc(src)}`;
   };
 }
-loadEngs().then(render);
-setInterval(()=>{ if(eng && document.querySelector('nav button.active').dataset.tab==='dash') render(); }, 8000);
+if (!sessionStorage.getItem('camty_token')) {
+  location.replace('/login');
+} else {
+  loadEngs().then(render);
+  setInterval(()=>{ if(eng && document.querySelector('nav button.active').dataset.tab==='dash') render(); }, 8000);
+}
 </script></body></html>"""
+
+
+_LOGIN_PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; frame-ancestors 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Camty · 登录</title>
+<style>
+:root{--bg:#0a0c11;--panel:#131722;--border:#232a3b;--text:#e7eaf1;--muted:#8a93a8;--dim:#5f677b;--accent:#e5484d;--accent-2:#ff6369}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
+.login-shell{display:flex;min-height:100vh}
+.login-brand{position:relative;flex:0 0 42%;max-width:640px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:20px;padding:48px;overflow:hidden;background:radial-gradient(120% 120% at 20% 10%,#1a1f2e 0%,#0d1017 55%,#080a0e 100%);border-right:1px solid var(--border)}
+.login-brand::before{content:"";position:absolute;width:520px;height:520px;border-radius:50%;border:1px solid rgba(229,72,77,.10)}
+.login-brand::after{content:"";position:absolute;width:380px;height:380px;border-radius:50%;border:1px solid rgba(229,72,77,.16)}
+.brand-ring{position:absolute;width:240px;height:240px;border-radius:50%;border:1px solid rgba(229,72,77,.24)}
+.brand-logo{position:relative;margin:0;font-family:'Cascadia Code',Consolas,monospace;font-size:11px;line-height:1.08;color:var(--accent);white-space:pre;text-shadow:0 0 26px rgba(229,72,77,.35)}
+.login-brand h1{position:relative;margin:4px 0 0;font-size:22px;font-weight:650;letter-spacing:.1em}
+.login-brand p{position:relative;margin:0;color:var(--muted);font-size:13px}
+.brand-tags{position:relative;display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px}
+.brand-tags span{font-size:11.5px;color:#b9c0d0;border:1px solid var(--border);background:rgba(19,23,34,.6);padding:4px 10px;border-radius:999px}
+.login-main{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 24px;background:var(--bg)}
+.login-card{width:100%;max-width:380px;animation:rise .35s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.login-card h2{margin:0 0 6px;font-size:22px;font-weight:650}
+.login-card .lead{margin:0 0 26px;color:var(--muted);font-size:13.5px;line-height:1.6}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:7px}
+.field input{width:100%;background:var(--panel);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:12px 13px;font-size:14px;outline:none;transition:.15s;font-family:inherit}
+.field input:focus{border-color:rgba(229,72,77,.7);box-shadow:0 0 0 3px rgba(229,72,77,.15)}
+.login-error{min-height:18px;font-size:12.5px;color:#ff8b8f;margin:10px 0 4px}
+.login-btn{width:100%;margin-top:6px;background:var(--accent);border:0;color:#fff;font-size:14px;font-weight:600;padding:12px;border-radius:10px;cursor:pointer;transition:.15s;font-family:inherit}
+.login-btn:hover{background:var(--accent-2)}
+.login-btn:disabled{opacity:.55;cursor:not-allowed}
+.login-hint{margin-top:22px;font-size:12px;color:var(--dim);line-height:1.7;border-top:1px solid var(--border);padding-top:16px}
+.login-hint code{background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:1px 5px;font-size:11.5px;color:#c8cfdd}
+body.leaving .login-shell{opacity:0;transform:scale(.995);transition:opacity .18s ease,transform .18s ease}
+@media (max-width:860px){.login-brand{display:none}}
+</style></head><body>
+<div class="login-shell">
+  <aside class="login-brand">
+    <div class="brand-ring"></div>
+    <pre class="brand-logo">   ▄▄█▄    ▄▄▄   ▄▄▄  ▄▄  ▄▄▄▄▄▄ ▄▄  ▄▄
+  ▄████▄   ███   ███ ███  █████▀ ██ ▄█▀
+  ██  ▀   ████   ███▄███   ██     ███▀
+ ██       █▀██   ██████▀   ██     ██▀
+ ██  █▄  █████  ██▀████    ██     ██
+ █████▀ ▄█▀▀██  ██ █▀██   ▄█▀     ██
+  ▀█▀▀  ▀▀  ▀▀  ▀▀ ▀ ▀▀   ▀▀      ▀▀</pre>
+    <h1>CAMTY</h1>
+    <p>红队交战工作台</p>
+    <div class="brand-tags"><span>证据优先</span><span>断点续跑</span><span>全程留痕</span></div>
+  </aside>
+  <main class="login-main">
+    <div class="login-card">
+      <h2>登录</h2>
+      <p class="lead">请输入面板访问令牌，进入交战控制台。</p>
+      <form id="loginForm" autocomplete="off">
+        <div class="field">
+          <label for="token">访问令牌</label>
+          <input id="token" type="password" placeholder="粘贴面板 token" autocomplete="current-password" autofocus>
+        </div>
+        <div class="login-error" id="loginError"></div>
+        <button class="login-btn" id="loginBtn" type="submit">进入控制台</button>
+      </form>
+      <p class="login-hint">令牌在启动 <code>camty panel</code> 时打印在终端；也可通过环境变量 <code>CAMTY_PANEL_TOKEN</code> 指定。会话仅保存在当前标签页。</p>
+    </div>
+  </main>
+</div>
+<script>
+(function(){
+  if (sessionStorage.getItem('camty_token')) { location.replace('/'); return; }
+  var form = document.getElementById('loginForm');
+  var input = document.getElementById('token');
+  var err = document.getElementById('loginError');
+  var btn = document.getElementById('loginBtn');
+  form.addEventListener('submit', function(ev){
+    ev.preventDefault();
+    var t = input.value.trim();
+    if (!t) { err.textContent = '请输入访问令牌'; return; }
+    btn.disabled = true; btn.textContent = '验证中…'; err.textContent = '';
+    fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({token: t})})
+      .then(function(r){
+        if (r.ok) {
+          sessionStorage.setItem('camty_token', t);
+          document.body.classList.add('leaving');
+          setTimeout(function(){ location.replace('/'); }, 180);
+          return;
+        }
+        err.textContent = '令牌不正确，请检查后重试';
+        btn.disabled = false; btn.textContent = '进入控制台';
+      })
+      .catch(function(){
+        err.textContent = '无法连接面板服务，请确认 camty panel 正在运行';
+        btn.disabled = false; btn.textContent = '进入控制台';
+      });
+  });
+})();
+</script></body></html>
+"""
+
+
+class LoginRequest(BaseModel):
+    token: str = ""
+
+
+@app.post("/api/login")
+def api_login(req: LoginRequest):
+    """校验面板 token（/api/login 本身免鉴权，是登录入口）。"""
+    supplied = (req.token or "").strip()
+    token = _panel_token()
+    if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
+        raise HTTPException(401, "令牌不正确")
+    return {"ok": True}
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page():
+    return HTMLResponse(_LOGIN_PAGE)
 
 
 @app.get("/", response_class=HTMLResponse)
