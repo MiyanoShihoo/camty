@@ -50,7 +50,7 @@ def tools_dirs() -> list[Path]:
 
 
 def find_tool(name: str) -> str | None:
-    """返回工具可执行文件路径；工具目录（根 + 一层子目录）找不到再查 PATH。"""
+    """返回工具可执行文件路径；工具目录（根 + 两层子目录）找不到再查 PATH。"""
     exe = name if name.lower().endswith(".exe") or "." in name else (
         name + (".exe" if os.name == "nt" else "")
     )
@@ -61,12 +61,30 @@ def find_tool(name: str) -> str | None:
         if direct.is_file():
             return str(direct)
         for sub in base.iterdir():
-            if sub.is_dir():
-                cand = sub / exe
-                if cand.is_file():
-                    return str(cand)
-                script = sub / name
-                if name.lower().endswith(".py") and script.is_file():
-                    return str(script)
+            if not sub.is_dir():
+                continue
+            cand = sub / exe
+            if cand.is_file():
+                return str(cand)
+            script = sub / name
+            if name.lower().endswith(".py") and script.is_file():
+                return str(script)
     found = shutil.which(name)
-    return str(found) if found else None
+    if found:
+        return str(found)
+    for base in tools_dirs():
+        if not base.is_dir():
+            continue
+        for sub in base.iterdir():
+            if not sub.is_dir():
+                continue
+            for sub2 in sub.iterdir():
+                if not sub2.is_dir():
+                    continue
+                cand2 = sub2 / exe
+                if cand2.is_file():
+                    return str(cand2)
+                script2 = sub2 / name
+                if name.lower().endswith(".py") and script2.is_file():
+                    return str(script2)
+    return None

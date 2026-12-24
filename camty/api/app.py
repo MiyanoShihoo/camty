@@ -31,7 +31,7 @@ from camty.llm.router import UsageLog
 from camty.report import write_report
 from camty.traffic import TrafficProxy
 
-app = FastAPI(title="Camty", version="0.3.0")
+app = FastAPI(title="Camty", version="0.4.0")
 _ENGAGEMENTS: dict[str, Engagement] = {}
 _ENGINE_STATE: dict[str, dict] = {}
 _RETEST_STATE: dict[str, dict] = {}

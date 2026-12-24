@@ -146,6 +146,25 @@ def cmd_repeater(args: argparse.Namespace) -> None:
     repeater_main(args.engagement, port=args.port)
 
 
+def cmd_panel(args: argparse.Namespace) -> None:
+    """启动交战面板（FastAPI + 内嵌单页 UI，可选依赖 fastapi/uvicorn）。"""
+    try:
+        import uvicorn
+    except ImportError:
+        raise SystemExit("面板需要可选依赖：pip install fastapi uvicorn")
+    from camty.api.app import app, _panel_token
+
+    token = _panel_token()
+    host = args.host
+    port = args.port
+    print(f"[camty] 面板地址: http://{host}:{port}/")
+    if os.environ.get("CAMTY_PANEL_TOKEN"):
+        print("[camty] 鉴权 token 来自 CAMTY_PANEL_TOKEN（面板首次调用 /api/* 时提示输入）")
+    else:
+        print(f"[camty] 面板 token（首次 /api/* 会提示输入）: {token}")
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+
+
 def cmd_audit(args: argparse.Namespace) -> None:
     eng = Engagement(args.engagement)
     try:
@@ -276,6 +295,11 @@ def main(argv: list[str] | None = None) -> None:
     p_rep.add_argument("engagement", help="交战配置 yaml 路径")
     p_rep.add_argument("--port", type=int, default=8895, help="守护端口（默认 8895）")
     p_rep.set_defaults(func=cmd_repeater)
+
+    p_panel = sub.add_parser("panel", help="启动交战面板（FastAPI 服务 + 内嵌单页 UI）")
+    p_panel.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
+    p_panel.add_argument("--port", type=int, default=8090, help="面板端口（默认 8090）")
+    p_panel.set_defaults(func=cmd_panel)
 
     p_multi = sub.add_parser(
         "multi", help="多目标并行：每交战一个子进程跑 auto（同参数），汇总结果")
