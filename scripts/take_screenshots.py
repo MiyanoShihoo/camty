@@ -20,10 +20,10 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 # 1) 启动 FastAPI
 server = subprocess.Popen(
-    [sys.executable, "-m", "uvicorn", "camty.api.app:app", "--port", "8090"],
+    [sys.executable, "-m", "uvicorn", "camty.api.app:app", "--port", "47232"],
     cwd=str(HERE), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(3)
-print("[server] FastAPI 已启动 :8090")
+print("[server] FastAPI 已启动 :47232")
 
 try:
     with _playwright() as p:
@@ -34,7 +34,7 @@ try:
         page = ctx.new_page()
 
         # 2) 依次截图七页签
-        page.goto("http://127.0.0.1:8090/", timeout=15000)
+        page.goto("http://127.0.0.1:47232/", timeout=15000)
         page.wait_for_timeout(3000)
 
         # 仪表盘（默认页签，选 wbssr 交战——数据最多）

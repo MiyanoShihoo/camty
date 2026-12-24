@@ -1,6 +1,6 @@
 """FastAPI 服务：交战面板（双图/资产/流量/过程/复测/黑板）+ 引擎控制 + SSE 活动流。
 
-启动: uvicorn camty.api.app:app --port 8090
+启动: uvicorn camty.api.app:app --port 47232（或 python -m camty panel）
 鉴权: /api/* 要求 Bearer token（或 ?token=，SSE 用）——设置 CAMTY_PANEL_TOKEN 时用指定值；
       未设置时自动生成随机 token 并打印到 stderr（fail-secure）
 （可选依赖：pip install fastapi uvicorn）

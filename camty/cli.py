@@ -298,7 +298,7 @@ def main(argv: list[str] | None = None) -> None:
 
     p_panel = sub.add_parser("panel", help="启动交战面板（FastAPI 服务 + 内嵌单页 UI）")
     p_panel.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
-    p_panel.add_argument("--port", type=int, default=8090, help="面板端口（默认 8090）")
+    p_panel.add_argument("--port", type=int, default=47232, help="面板端口（默认 47232）")
     p_panel.set_defaults(func=cmd_panel)
 
     p_multi = sub.add_parser(
