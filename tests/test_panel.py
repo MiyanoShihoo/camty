@@ -547,27 +547,6 @@ class TestPanelXssHardening(unittest.TestCase):
     # 除计数/长度外，仅两类额外豁免：行构造变量（内部动态插值全部 esc()）、
     # 静态字面量三元/查表（分支均为字面量，无动态数据）。
     WHITELIST: dict[str, str] = {
-        # 纯计数/长度/索引（数字，无注入面）
-        "d.findings.length": "计数",
-        "v.total": "计数",
-        "v.tested": "计数",
-        "d.traffic.requests": "计数",
-        "Object.keys(d.traffic.hosts||{}).length": "计数",
-        "(rt.records||[]).length": "计数",
-        "(d.coverage.tested||0)": "计数",
-        "d.coverage.total||0": "计数",
-        "d.total||0": "计数",
-        "(d.nodes||[]).length": "计数",
-        "(d.edges||[]).length": "计数",
-        "t.calls||0": "计数",
-        "t.errors||0": "计数",
-        "(t.prompt_tokens||0).toLocaleString()": "计数",
-        "(t.completion_tokens||0).toLocaleString()": "计数",
-        "v.calls": "计数",
-        "v.errors": "计数",
-        "(v.prompt_tokens||0).toLocaleString()": "计数",
-        "(v.completion_tokens||0).toLocaleString()": "计数",
-        "i": "索引（data-i 行序号，数组下标）",
         # sev()：esc 已内移函数体（纵深防御），调用点直接传原始值
         "sev(f.severity)": "sev() 调用点，函数体已内部 esc()",
         "s": "sev() 内部插值，函数体 esc(s) 后再插值",
@@ -580,26 +559,35 @@ class TestPanelXssHardening(unittest.TestCase):
         "trafficRows": "行构造（内部动态插值已全 esc）",
         "nodeRows": "行构造（内部动态插值已全 esc）",
         "edgeRows": "行构造（内部动态插值已全 esc）",
-        "activityRows": "行构造（内部动态插值已全 esc）",
         "providerRows": "行构造（内部动态插值已全 esc）",
         "recentRows": "行构造（内部动态插值已全 esc）",
+        "noteRows": "行构造（内部动态插值已全 esc）",
+        "providerCards": "行构造（内部动态插值已全 esc）",
+        "cards": "行构造（内部动态插值已全 esc）",
+        "ruleRows": "行构造（内部动态插值已全 esc）",
+        "preRows": "行构造（内部动态插值已全 esc）",
+        "sideRows": "行构造（内部动态插值已全 esc）",
+        "rows": "行构造（内部动态插值已全 esc）",
+        # 行构造 + 静态空表占位（三元分支均为字面量，无动态数据）
+        "noteRows || '<tr><td colspan=\"5\">（暂无）</td></tr>'": "行构造 + 静态空表字面量",
+        "preRows || '<tr><td colspan=\"4\">（暂无预授权）</td></tr>'": "行构造 + 静态空表字面量",
+        "rows || '<tr><td colspan=\"3\">（暂无拦截记录）</td></tr>'": "行构造 + 静态空表字面量",
+        "rows || '<tr><td colspan=\"4\">（无通知配置）</td></tr>'": "行构造 + 静态空表字面量",
+        "rows || '<tr><td colspan=\"5\">（暂无日志）</td></tr>'": "行构造 + 静态空表字面量",
+        "sideRows || '<div class=\"empty\">（暂无问答）</div>'": "行构造 + 静态空表字面量",
         # 静态字面量三元/查表：分支均为字面量，无动态数据
         "f.disposal==='fixed' ? '<span style=\"color:#2ecc71\">已修复</span>' : '开放'": "静态字面量三元",
         ("r.verdict==='fixed' ? '<span style=\"color:#2ecc71\">已修复</span>' :"
          " r.verdict==='reproduced' ? '<span style=\"color:#e74c3c\">仍可复现</span>' : '无法确认'"): "静态字面量三元",
+        "t.ready ? '<span class=\"pill ok\">就绪</span>' : '<span class=\"pill bad\">缺失</span>'": "静态字面量三元",
+        "e.ok ? '<span class=\"pill ok\">ok</span>' : '<span class=\"pill bad\">fail</span>'": "静态字面量三元",
         "Object.hasOwn(colors, hit.kind) ? colors[hit.kind] : '#fff'": "固定色板查表（Object.hasOwn 守卫原型链）",
-        # 仪表盘统计卡 / 卡片计数：纯计数
-        "(cov.tested||0)": "计数",
-        "(cov.total||0)": "计数",
-        "(d.findings||[]).length": "计数",
-        "(d.items||[]).length": "计数",
-        "(d.entries||[]).length": "计数",
     }
     # 期望清点：esc() 包裹处数 / 白名单命中处数（新增插值必须显式归类，防止漏包）
-    # 当前清点：124 处插值 = 77 处 esc() + 47 处白名单（计数 25、sev 内部/调用点 4、
-    # 行构造变量 13、静态字面量三元/查表 3）
-    ESC_COUNT = 77
-    WHITELIST_COUNT = 47
+    # 当前清点：191 处插值 = 160 处 esc() + 31 处白名单（sev 内部/调用点 4、
+    # 行构造变量与静态空表占位 22、静态字面量三元/查表 5）
+    ESC_COUNT = 160
+    WHITELIST_COUNT = 31
 
     def test_no_bare_interpolations(self):
         page = _panel_page()
