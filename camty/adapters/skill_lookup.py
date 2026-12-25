@@ -13,6 +13,12 @@ from pathlib import Path
 from camty.adapters.base import RunContext, ToolAdapter, ToolResult
 
 MAX_SKILL_CHARS = 6000   # 单技能正文回传上限（runner 层还有 TOOL_RESULT_LIMIT 截断）
+
+
+def user_skills_dir() -> Path:
+    """用户技能目录：CAMTY_SKILL_USER_DIR，默认 ~/.camty/skills（控制台新增技能落盘处）。"""
+    raw = os.environ.get("CAMTY_SKILL_USER_DIR", "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".camty" / "skills"
 MAX_HITS = 3             # 主题检索最多回传技能数
 EXCERPT_CHARS = 1800     # 非首位命中的摘录长度
 
@@ -133,6 +139,11 @@ class SkillLookupAdapter(ToolAdapter):
                 r = c.resolve()
                 if r not in roots:
                     roots.append(r)
+        user_dir = user_skills_dir()
+        if user_dir.is_dir():
+            r = user_dir.resolve()
+            if r not in roots:
+                roots.append(r)
         for extra in os.environ.get("CAMTY_SKILL_EXTRA_DIRS", "").split(os.pathsep):
             if extra.strip():
                 p = Path(extra.strip())

@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import threading
@@ -96,6 +97,34 @@ class PreauthRequest(BaseModel):
     adapter: str
     pattern: str = ".*"
     note: str = ""
+
+
+class LLMProviderRequest(BaseModel):
+    name: str
+    kind: str = "openai"
+    base_url: str = ""
+    api_key: str = ""
+    models: dict[str, str] = {}
+
+
+class LLMTestRequest(BaseModel):
+    name: str
+
+
+class SkillRequest(BaseModel):
+    name: str
+    description: str = ""
+    body: str = ""
+
+
+class CustomToolRequest(BaseModel):
+    name: str
+    path: str
+
+
+class WhitelistRequest(BaseModel):
+    kind: str
+    value: str
 
 
 def _list_configs() -> list[Path]:
@@ -328,10 +357,10 @@ def add_blackboard_note(name: str, req: BlackboardRequest):
 
 @app.get("/api/system/llm")
 def system_llm():
-    """LLM provider 列表（密钥脱敏）+ 角色路由 + 用量聚合。"""
-    from camty.llm.router import LLMRouter, ROLES
+    """LLM provider 列表（密钥脱敏）+ 角色路由 + 支持的协议。"""
+    from camty.llm.router import KINDS, LLMRouter, ROLES
 
-    out = {"roles": list(ROLES), "providers": [], "error": ""}
+    out = {"roles": list(ROLES), "kinds": list(KINDS), "providers": [], "error": ""}
     try:
         router = LLMRouter()
     except Exception as exc:  # noqa: BLE001 - vault 无主密钥等不阻塞面板
@@ -350,57 +379,243 @@ def system_llm():
     return out
 
 
+@app.post("/api/system/llm")
+def save_llm_provider(req: LLMProviderRequest):
+    """新增/更新 LLM Provider（控制台编辑；api_key 留空保留原值）。"""
+    from camty.llm.router import KINDS, LLMRouter
+
+    name = (req.name or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}", name):
+        raise HTTPException(400, "Provider 名称仅允许字母/数字/._-（以字母或数字开头）")
+    kind = (req.kind or "openai").strip().lower()
+    if kind not in KINDS:
+        raise HTTPException(400, f"未知协议: {kind}（支持 {' / '.join(KINDS)}）")
+    base_url = (req.base_url or "").strip().rstrip("/")
+    if not base_url:
+        raise HTTPException(400, "base_url 不能为空")
+    try:
+        router = LLMRouter()
+    except Exception as exc:  # noqa: BLE001
+        logging.exception("面板读取 LLM 配置失败")
+        raise HTTPException(400, f"读取 LLM 配置失败: {exc}") from exc
+    existing = router.providers.get(name)
+    api_key = (req.api_key or "").strip()
+    if not api_key and existing is not None:
+        api_key = existing.api_key
+    models = {str(k): str(v).strip() for k, v in (req.models or {}).items() if str(v).strip()}
+    try:
+        router.set_provider(name, kind, base_url, api_key, models)
+    except Exception as exc:  # noqa: BLE001
+        logging.exception("面板保存 LLM 配置失败")
+        raise HTTPException(400, f"保存失败: {exc}") from exc
+    return {"status": "saved", "name": name}
+
+
+@app.delete("/api/system/llm/{name}")
+def delete_llm_provider(name: str):
+    from camty.llm.router import LLMRouter
+
+    try:
+        router = LLMRouter()
+    except Exception as exc:  # noqa: BLE001
+        logging.exception("面板读取 LLM 配置失败")
+        raise HTTPException(400, f"读取 LLM 配置失败: {exc}") from exc
+    if name not in router.providers:
+        raise HTTPException(404, f"Provider 不存在: {name}")
+    router.providers.pop(name, None)
+    try:
+        router.save()
+    except Exception as exc:  # noqa: BLE001
+        logging.exception("面板保存 LLM 配置失败")
+        raise HTTPException(400, f"保存失败: {exc}") from exc
+    return {"status": "deleted", "name": name}
+
+
+@app.post("/api/system/llm/test")
+def test_llm_provider(req: LLMTestRequest):
+    """用最小请求测试 Provider 连通性（decide/default/首个模型）。"""
+    from camty.llm.router import LLMRouter
+
+    try:
+        router = LLMRouter()
+    except Exception as exc:  # noqa: BLE001
+        logging.exception("面板读取 LLM 配置失败")
+        raise HTTPException(400, f"读取 LLM 配置失败: {exc}") from exc
+    cfg = router.providers.get(req.name)
+    if cfg is None:
+        raise HTTPException(404, f"Provider 不存在: {req.name}")
+    model = cfg.model_for("decide") or cfg.model_for("default") or next(iter(cfg.models.values()), "")
+    if not model:
+        raise HTTPException(400, "该 Provider 未配置任何模型")
+    messages = [{"role": "user", "content": "ping"}]
+    try:
+        if cfg.kind == "anthropic":
+            res = router._chat_anthropic(cfg, model, messages, None, 30)
+        elif cfg.kind == "responses":
+            res = router._chat_responses(cfg, model, messages, None, 30)
+        elif cfg.kind == "google":
+            res = router._chat_google(cfg, model, messages, None, 30)
+        else:
+            res = router._chat_openai(cfg, model, messages, None, 30)
+    except Exception as exc:  # noqa: BLE001
+        logging.exception("面板测试 LLM Provider 失败")
+        raise HTTPException(400, f"连接测试失败: {exc}") from exc
+    return {"ok": True, "model": model, "reply": (res.get("content") or "")[:160]}
+
+
+def _parse_skill_md(text: str, fallback_name: str) -> tuple[str, str, str]:
+    """解析 SKILL.md frontmatter → (name, description, body)。支持 YAML 块标量 description。"""
+    name, desc = fallback_name, ""
+    body = text
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        i = 1
+        while i < len(lines):
+            line = lines[i]
+            if line.strip() == "---":
+                body = "\n".join(lines[i + 1:]).lstrip("\n")
+                break
+            if line.startswith("name:"):
+                name = line.split(":", 1)[1].strip().strip('"')
+            elif line.startswith("description:"):
+                raw = line.split(":", 1)[1].strip()
+                if raw in ("|", "|-", ">", ">-", "|+", ">+"):
+                    block = []
+                    i += 1
+                    while i < len(lines):
+                        nxt = lines[i]
+                        if nxt.strip() == "---" or (nxt.strip() and not nxt.startswith((" ", "\t"))):
+                            i -= 1
+                            break
+                        if nxt.strip():
+                            block.append(nxt.strip())
+                        i += 1
+                    desc = " ".join(block)[:220]
+                else:
+                    desc = raw.strip('"')[:220]
+            i += 1
+    return name, desc, body
+
+
 @app.get("/api/system/skills")
 def system_skills():
-    """内置技能库列表（skills/*/SKILL.md 的 name + description）。"""
-    from camty.adapters.skill_lookup import SkillLookupAdapter
+    """内置 + 用户技能库列表（SKILL.md 的 name + description）。"""
+    from camty.adapters.skill_lookup import SkillLookupAdapter, user_skills_dir
 
+    user_root = user_skills_dir()
+    try:
+        user_root_resolved = user_root.resolve()
+    except OSError:
+        user_root_resolved = user_root
     items = []
     for root in SkillLookupAdapter()._roots():
+        try:
+            is_user_root = root.resolve() == user_root_resolved
+        except OSError:
+            is_user_root = False
         for d in sorted(root.iterdir()):
             md = d / "SKILL.md"
             if not d.is_dir() or not md.is_file():
                 continue
-            name, desc = d.name, ""
             try:
                 head = md.read_text(encoding="utf-8", errors="replace")[:4000]
             except OSError:
                 head = ""
-            lines = head.splitlines()
-            if lines and lines[0].strip() == "---":
-                i = 1
-                while i < len(lines):
-                    line = lines[i]
-                    if line.strip() == "---":
-                        break
-                    if line.startswith("name:"):
-                        name = line.split(":", 1)[1].strip().strip('"')
-                    elif line.startswith("description:"):
-                        raw = line.split(":", 1)[1].strip()
-                        if raw in ("|", "|-", ">", ">-", "|+", ">+"):
-                            block = []
-                            i += 1
-                            while i < len(lines):
-                                nxt = lines[i]
-                                if nxt.strip() == "---" or (nxt.strip() and not nxt.startswith((" ", "\t"))):
-                                    i -= 1
-                                    break
-                                if nxt.strip():
-                                    block.append(nxt.strip())
-                                i += 1
-                            desc = " ".join(block)[:220]
-                        else:
-                            desc = raw.strip('"')[:220]
-                    i += 1
-            items.append({"name": name, "dir": d.name, "description": desc})
+            name, desc, _ = _parse_skill_md(head, d.name)
+            items.append({"name": name, "dir": d.name, "description": desc,
+                          "user": bool(is_user_root and (d / ".user").exists())})
     return {"skills": items, "total": len(items)}
+
+
+@app.get("/api/system/skills/{skill_dir}")
+def system_skill_detail(skill_dir: str):
+    """读取单个技能完整内容（控制台编辑用户技能用）。"""
+    from camty.adapters.skill_lookup import SkillLookupAdapter, user_skills_dir
+
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", skill_dir):
+        raise HTTPException(400, "非法技能目录名")
+    try:
+        user_root = user_skills_dir().resolve()
+    except OSError:
+        user_root = user_skills_dir()
+    for root in SkillLookupAdapter()._roots():
+        d = root / skill_dir
+        md = d / "SKILL.md"
+        if d.is_dir() and md.is_file():
+            try:
+                text = md.read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                raise HTTPException(400, f"读取技能失败: {exc}") from exc
+            name, desc, body = _parse_skill_md(text, d.name)
+            try:
+                is_user = root.resolve() == user_root and (d / ".user").exists()
+            except OSError:
+                is_user = False
+            return {"name": name, "dir": skill_dir, "description": desc,
+                    "body": body, "user": bool(is_user)}
+    raise HTTPException(404, f"技能不存在: {skill_dir}")
+
+
+@app.post("/api/system/skills")
+def save_user_skill(req: SkillRequest):
+    """新增/更新用户技能（写入用户技能目录，不改动仓库内置技能）。"""
+    from camty.adapters.skill_lookup import SkillLookupAdapter, user_skills_dir
+
+    name = (req.name or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
+        raise HTTPException(400, "技能标识仅允许字母/数字/._-（以字母或数字开头，最长 64）")
+    description = " ".join((req.description or "").split()).strip()
+    body = (req.body or "").strip()
+    if not description:
+        raise HTTPException(400, "description 不能为空")
+    root = user_skills_dir()
+    target = root / name
+    try:
+        root_resolved = root.resolve()
+    except OSError:
+        root_resolved = root
+    if not (target / ".user").exists():
+        for other in SkillLookupAdapter()._roots():
+            if other.resolve() == root_resolved:
+                continue
+            if (other / name / "SKILL.md").is_file():
+                raise HTTPException(409, f"已存在同名内置技能: {name}")
+    target.mkdir(parents=True, exist_ok=True)
+    text = (
+        "---\n"
+        f"name: {name}\n"
+        f"description: {json.dumps(description, ensure_ascii=False)}\n"
+        "---\n\n"
+        f"{body}\n"
+    )
+    (target / "SKILL.md").write_text(text, encoding="utf-8")
+    (target / ".user").write_text("camty-console\n", encoding="utf-8")
+    return {"status": "saved", "name": name, "dir": name}
+
+
+@app.delete("/api/system/skills/{skill_dir}")
+def delete_user_skill(skill_dir: str):
+    """删除控制台创建的用户技能（内置技能不可删）。"""
+    import shutil
+    from camty.adapters.skill_lookup import user_skills_dir
+
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", skill_dir):
+        raise HTTPException(400, "非法技能目录名")
+    root = user_skills_dir().resolve()
+    target = (root / skill_dir).resolve()
+    if target.parent != root or not target.is_dir():
+        raise HTTPException(404, f"用户技能不存在: {skill_dir}")
+    if not (target / ".user").is_file():
+        raise HTTPException(400, "只能删除控制台创建的用户技能")
+    shutil.rmtree(target)
+    return {"status": "deleted", "dir": skill_dir}
 
 
 @app.get("/api/system/tools")
 def system_tools():
-    """适配器/工具就绪清单（来自 registry 的 available()）。"""
+    """适配器/工具就绪清单（来自 registry 的 available()）+ 自定义工具映射。"""
     from camty.adapters.registry import REGISTRY
-    from camty.tools import find_tool
+    from camty.tools import find_tool, load_custom_tools
 
     items = []
     for name, adapter in REGISTRY.items():
@@ -418,7 +633,119 @@ def system_tools():
             "description": (adapter.description or "")[:140],
         })
     ready = sum(1 for i in items if i["ready"])
-    return {"tools": items, "ready": ready, "total": len(items)}
+    custom = [{"name": k, "path": v, "exists": Path(v).is_file()}
+              for k, v in sorted(load_custom_tools().items())]
+    return {"tools": items, "ready": ready, "total": len(items), "custom": custom}
+
+
+@app.post("/api/system/tools")
+def add_tool(req: CustomToolRequest):
+    """注册自定义工具路径（面板可执行文件映射，优先级高于工具目录与 PATH）。"""
+    from camty.tools import add_custom_tool
+
+    try:
+        item = add_custom_tool(req.name, req.path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"status": "saved", **item}
+
+
+@app.delete("/api/system/tools/{name}")
+def remove_tool(name: str):
+    from camty.tools import remove_custom_tool
+
+    if not remove_custom_tool(name):
+        raise HTTPException(404, f"自定义工具不存在: {name}")
+    return {"status": "deleted", "name": name}
+
+
+def _norm_whitelist_value(kind: str, value: str) -> tuple[str, str]:
+    import ipaddress
+
+    kind = (kind or "").strip().lower()
+    raw = (value or "").strip()
+    if not raw:
+        raise HTTPException(400, "值不能为空")
+    if kind in ("domain", "domains"):
+        v = raw.lower().rstrip(".")
+        pattern = (r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*"
+                   r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+        if "://" in v or "/" in v or any(ch.isspace() for ch in v) or not re.fullmatch(pattern, v):
+            raise HTTPException(400, f"域名格式不正确: {value}")
+        return "domains", v
+    if kind in ("cidr", "cidrs"):
+        try:
+            net = ipaddress.ip_network(raw, strict=False)
+        except ValueError as exc:
+            raise HTTPException(400, f"网段格式不正确: {value}") from exc
+        return "cidrs", str(net)
+    if kind in ("ip", "ips"):
+        try:
+            addr = ipaddress.ip_address(raw)
+        except ValueError as exc:
+            raise HTTPException(400, f"IP 格式不正确: {value}") from exc
+        return "ips", str(addr)
+    raise HTTPException(400, "kind 仅支持 domain / cidr / ip")
+
+
+def _rebuild_scope(eng: Engagement) -> None:
+    from camty.guardrail.scope import Scope
+
+    eng.scope = Scope(eng.cfg.get("scope", {}))
+    eng.ctx.scope = eng.scope
+
+
+@app.get("/api/engagements/{name}/whitelist")
+def get_whitelist(name: str):
+    """范围白名单（deny-by-default）：交战 YAML scope + 面板追加项。"""
+    eng = _engagement(name)
+    scope = eng.cfg.get("scope", {}) or {}
+    extra = eng.context.get("scope_extra") or {}
+    return {
+        "domains": list(scope.get("domains") or []),
+        "cidrs": list(scope.get("cidrs") or []),
+        "ips": list(scope.get("ips") or []),
+        "extra": {k: list(extra.get(k) or []) for k in ("domains", "cidrs", "ips")},
+    }
+
+
+@app.post("/api/engagements/{name}/whitelist")
+def add_whitelist(name: str, req: WhitelistRequest):
+    eng = _engagement(name)
+    key, val = _norm_whitelist_value(req.kind, req.value)
+    scope = eng.cfg.setdefault("scope", {})
+    current = list(scope.get(key) or [])
+    if val in current:
+        return {"status": "exists", "kind": key, "value": val}
+    current.append(val)
+    scope[key] = current
+    extra = eng.context.setdefault("scope_extra", {})
+    bucket = extra.setdefault(key, [])
+    if val not in bucket:
+        bucket.append(val)
+    _rebuild_scope(eng)
+    eng.audit.record("whitelist-add", {"kind": key, "value": val}, ok=True,
+                     note=f"范围白名单新增 {key}: {val}")
+    eng.save_state()
+    return {"status": "added", "kind": key, "value": val}
+
+
+@app.delete("/api/engagements/{name}/whitelist")
+def remove_whitelist(name: str, kind: str, value: str):
+    eng = _engagement(name)
+    key, val = _norm_whitelist_value(kind, value)
+    extra = eng.context.get("scope_extra") or {}
+    bucket = extra.get(key) or []
+    if val not in bucket:
+        raise HTTPException(400, "该条目来自交战 YAML 配置，请在 yaml 中修改")
+    extra[key] = [x for x in bucket if x != val]
+    scope = eng.cfg.setdefault("scope", {})
+    scope[key] = [x for x in (scope.get(key) or []) if x != val]
+    _rebuild_scope(eng)
+    eng.audit.record("whitelist-remove", {"kind": key, "value": val}, ok=True,
+                     note=f"范围白名单移除 {key}: {val}")
+    eng.save_state()
+    return {"status": "removed", "kind": key, "value": val}
 
 
 @app.get("/api/engagements/{name}/rules")

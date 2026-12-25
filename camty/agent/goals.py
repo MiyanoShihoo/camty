@@ -130,7 +130,7 @@ def decompose(router: LLMRouter, text: str) -> dict:
     if not decision.get("root_domain") and not decision.get("cidrs"):
         raise ValueError(
             "任务描述中未识别出目标资产（root_domain / cidrs）。"
-            "请在描述里明确授权目标，范围白名单是硬边界。")
+            "请在描述里明确目标范围，范围白名单是硬边界。")
     return decision
 
 

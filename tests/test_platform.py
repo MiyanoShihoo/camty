@@ -1398,5 +1398,93 @@ class TestProtocolStreaming(unittest.TestCase):
         ])
 
 
+class TestGoogleGeminiProtocol(unittest.TestCase):
+    """google 协议：消息/工具转换、请求构造、响应解析、流式拼装。"""
+
+    def _router(self):
+        from camty.llm.router import LLMRouter
+        return LLMRouter.__new__(LLMRouter)
+
+    def test_kind_registered(self):
+        from camty.llm.router import KINDS
+        self.assertIn("google", KINDS)
+
+    def test_contents_conversion_with_tool_roundtrip(self):
+        r = self._router()
+        system, contents = r._to_google_contents([
+            {"role": "system", "content": "sys prompt"},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "calling", "tool_calls": [
+                {"id": "t1", "name": "subfinder", "arguments": {"domain": "a.com"}}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "3 hosts"},
+        ])
+        self.assertEqual(system, "sys prompt")
+        self.assertEqual(contents[0], {"role": "user", "parts": [{"text": "hi"}]})
+        self.assertEqual(contents[1]["role"], "model")
+        self.assertEqual(contents[1]["parts"][0], {"text": "calling"})
+        self.assertEqual(contents[1]["parts"][1],
+                         {"functionCall": {"name": "subfinder", "args": {"domain": "a.com"}}})
+        self.assertEqual(contents[2]["role"], "user")
+        fr = contents[2]["parts"][0]["functionResponse"]
+        self.assertEqual(fr["name"], "subfinder")
+        self.assertIn("3 hosts", fr["response"]["content"])
+
+    def test_chat_google_builds_request_and_parses_response(self):
+        from unittest import mock
+        from camty.llm.router import ProviderConfig
+
+        r = self._router()
+        captured = {}
+
+        def fake_post(url, headers, payload, timeout=300.0, stream=False):
+            captured.update(url=url, headers=headers, payload=payload)
+            return {
+                "candidates": [{"content": {"parts": [
+                    {"text": "hello "}, {"text": "world"},
+                    {"functionCall": {"name": "httpx", "args": {"url": "https://a.com"}}},
+                ]}, "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 7},
+            }
+
+        cfg = ProviderConfig("g", "google", "https://generativelanguage.googleapis.com/v1beta", "k")
+        tools = [{"type": "function", "function": {
+            "name": "httpx", "description": "d",
+            "parameters": {"type": "object", "additionalProperties": False,
+                           "properties": {"url": {"type": "string"}}, "required": ["url"]}}}]
+        with mock.patch.object(r, "_post", side_effect=fake_post), \
+                mock.patch("camty.llm.router.LLM_STREAM", False):
+            out = r._chat_google(cfg, "gemini-2.5-pro", [{"role": "user", "content": "ping"}], tools)
+        self.assertEqual(
+            captured["url"],
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent")
+        self.assertEqual(captured["headers"].get("x-goog-api-key"), "k")
+        self.assertNotIn("additionalProperties", str(captured["payload"]["tools"]))
+        self.assertEqual(captured["payload"]["tools"][0]["functionDeclarations"][0]["name"], "httpx")
+        self.assertEqual(out["content"], "hello world")
+        self.assertEqual(out["tool_calls"][0]["name"], "httpx")
+        self.assertEqual(out["tool_calls"][0]["arguments"], {"url": "https://a.com"})
+        self.assertEqual(out["usage"], {"prompt_tokens": 11, "completion_tokens": 7})
+
+    def test_google_stream_assembly_and_error(self):
+        from unittest import mock
+        from camty.llm.router import LLMError
+
+        r = self._router()
+        events = [
+            '{"candidates":[{"content":{"parts":[{"text":"he"}]}}]}',
+            '{"candidates":[{"content":{"parts":[{"text":"llo"}]}}]}',
+            '{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{"x":1}}}]},'
+            '"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2}}',
+        ]
+        with mock.patch.object(type(r), "_iter_sse", staticmethod(lambda *a, **k: iter(events))):
+            out = r._assemble_google_stream("u", {}, {})
+        self.assertEqual(out["content"], "hello")
+        self.assertEqual(out["tool_calls"][0]["name"], "f")
+        self.assertEqual(out["tool_calls"][0]["arguments"], {"x": 1})
+        self.assertEqual(out["usage"], {"prompt_tokens": 5, "completion_tokens": 2})
+        with self.assertRaises(LLMError):
+            r._parse_google_response({"error": {"message": "bad key"}})
+
+
 if __name__ == "__main__":
     unittest.main()

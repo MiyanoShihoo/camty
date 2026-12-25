@@ -9,6 +9,7 @@
 - openai:    Chat Completions 协议（官方 OpenAI 与全部第三方兼容端：DeepSeek/Qwen/Moonshot/vLLM/Ollama/OpenRouter…）
 - responses: OpenAI Responses 原生协议（官方 /v1/responses 与第三方 responses 兼容网关）
 - anthropic: Anthropic 原生 messages 协议
+- google:    Google Gemini 原生 generateContent / streamGenerateContent 协议
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ ROLE_RECON = "recon"
 ROLE_DECIDE = "decide"
 ROLE_REPORT = "report"
 ROLES = (ROLE_RECON, ROLE_DECIDE, ROLE_REPORT)
-KINDS = ("openai", "responses", "anthropic")
+KINDS = ("openai", "responses", "anthropic", "google")
 
 # 上游限流（429）治理（第七轮实录：4 workers + planner 并发把上游打爆，
 # 表现为 Remote end closed / 429）。全局节流 + 429 指数退避 + 自适应间隔。
@@ -278,7 +279,7 @@ class UsageLog:
 @dataclass
 class ProviderConfig:
     name: str
-    kind: str  # openai | responses | anthropic
+    kind: str  # openai | responses | anthropic | google
     base_url: str
     api_key: str = ""
     models: dict[str, str] = field(default_factory=dict)
@@ -541,6 +542,8 @@ class LLMRouter:
                         result = self._chat_anthropic(cfg, model, messages, tools, timeout)
                     elif cfg.kind == "responses":
                         result = self._chat_responses(cfg, model, messages, tools, timeout)
+                    elif cfg.kind == "google":
+                        result = self._chat_google(cfg, model, messages, tools, timeout)
                     else:
                         result = self._chat_openai(cfg, model, messages, tools, timeout)
                     self._on_success()
@@ -1067,6 +1070,213 @@ class LLMRouter:
             for _, slot in sorted(blocks.items())
             if slot.get("id") or slot.get("name")
         ]
+        return {"content": "".join(content_parts), "tool_calls": tool_calls, "usage": usage}
+
+    @staticmethod
+    def _norm_usage_google(body: dict) -> dict:
+        usage = body.get("usageMetadata") or {}
+        return {"prompt_tokens": usage.get("promptTokenCount", 0),
+                "completion_tokens": usage.get("candidatesTokenCount", 0)}
+
+    @staticmethod
+    def _clean_google_schema(schema):
+        """Gemini functionDeclarations 只接受 OpenAPI 子集：剔除 additionalProperties/$schema 等。"""
+        if isinstance(schema, list):
+            return [LLMRouter._clean_google_schema(x) for x in schema]
+        if not isinstance(schema, dict):
+            return schema
+        out = {}
+        for key, value in schema.items():
+            if key in ("additionalProperties", "$schema", "title", "default", "$defs", "definitions"):
+                continue
+            if key == "properties" and isinstance(value, dict):
+                out[key] = {k: LLMRouter._clean_google_schema(v) for k, v in value.items()}
+            elif key in ("items", "anyOf", "oneOf", "allOf"):
+                out[key] = LLMRouter._clean_google_schema(value)
+            else:
+                out[key] = value
+        return out
+
+    @staticmethod
+    def _to_google_contents(messages: list[dict]) -> tuple[str, list[dict]]:
+        """内部消息 → (system, Gemini contents)。tool_call_id → 函数名从历史 assistant 解析。"""
+        system = "\n".join(
+            m["content"] for m in messages
+            if m.get("role") == "system" and m.get("content"))
+        id_to_name: dict[str, str] = {}
+        contents: list[dict] = []
+        for m in messages:
+            role = m.get("role")
+            if role == "system":
+                continue
+            if role == "assistant":
+                parts = []
+                if m.get("content"):
+                    parts.append({"text": m["content"]})
+                for tc in m.get("tool_calls") or []:
+                    name = tc.get("name", "")
+                    if tc.get("id"):
+                        id_to_name[tc["id"]] = name
+                    args = tc.get("arguments")
+                    if not isinstance(args, dict):
+                        args = _parse_tool_arguments(args)
+                    parts.append({"functionCall": {"name": name, "args": args}})
+                if parts:
+                    contents.append({"role": "model", "parts": parts})
+            elif role == "tool":
+                name = id_to_name.get(m.get("tool_call_id", ""), m.get("name") or "tool")
+                part = {"functionResponse": {
+                    "name": name,
+                    "response": {"content": str(m.get("content") or "")},
+                }}
+                if contents and contents[-1].get("role") == "user" and contents[-1].get("_fn"):
+                    contents[-1]["parts"].append(part)
+                else:
+                    contents.append({"role": "user", "parts": [part], "_fn": True})
+            else:
+                contents.append({"role": "user", "parts": [{"text": m.get("content") or ""}]})
+        for c in contents:
+            c.pop("_fn", None)
+        return system, contents
+
+    @staticmethod
+    def _parse_google_response(body: dict) -> dict:
+        if isinstance(body, dict) and body.get("error"):
+            raise LLMError(f"上游错误: {str(body['error'])[:300]}")
+        content, tool_calls = "", []
+        candidates = body.get("candidates") if isinstance(body, dict) else None
+        cand = (candidates[0] if isinstance(candidates, list) and candidates
+                and isinstance(candidates[0], dict) else {})
+        raw_parts = ((cand.get("content") or {}).get("parts") or []) if isinstance(cand, dict) else []
+        for i, part in enumerate(raw_parts):
+            if not isinstance(part, dict):
+                continue
+            text = part.get("text")
+            if isinstance(text, str):
+                content += text
+            fc = part.get("functionCall")
+            if isinstance(fc, dict) and fc.get("name"):
+                args = fc.get("args")
+                if not isinstance(args, dict):
+                    args = _parse_tool_arguments(args)
+                tool_calls.append({"id": f"call_{i + 1}", "name": str(fc.get("name")),
+                                   "arguments": args})
+        return {"content": content, "tool_calls": tool_calls}
+
+    @staticmethod
+    def _google_url(cfg: ProviderConfig, model: str, stream: bool) -> str:
+        base = (cfg.base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+        if base.endswith("/models"):
+            base = base[: -len("/models")]
+        action = "streamGenerateContent?alt=sse" if stream else "generateContent"
+        return f"{base}/models/{model}:{action}"
+
+    def _chat_google(self, cfg: ProviderConfig, model: str, messages: list[dict],
+                     tools: list[dict] | None, timeout: float = 300.0) -> dict:
+        system, contents = self._to_google_contents(messages)
+        payload: dict = {"contents": contents,
+                         "generationConfig": {"maxOutputTokens": 4096}}
+        if system:
+            payload["systemInstruction"] = {"parts": [{"text": system}]}
+        if tools:
+            decls = []
+            for t in tools:
+                fn = t.get("function", {}) if isinstance(t, dict) else {}
+                decls.append({
+                    "name": fn.get("name", ""),
+                    "description": fn.get("description", ""),
+                    "parameters": self._clean_google_schema(
+                        fn.get("parameters") or {"type": "object"}),
+                })
+            payload["tools"] = [{"functionDeclarations": decls}]
+        headers = {"x-goog-api-key": cfg.api_key}
+        if LLM_STREAM:
+            return self._chat_google_stream(
+                self._google_url(cfg, model, True), headers, payload, timeout)
+        body = self._post(self._google_url(cfg, model, False), headers, payload, timeout)
+        result = self._parse_google_response(body)
+        result["usage"] = self._norm_usage_google(body)
+        return result
+
+    @staticmethod
+    def _chat_google_stream(url: str, headers: dict, payload: dict,
+                            timeout: float = 300.0) -> dict:
+        """Gemini SSE 流式路径（LLM_STREAM 开时）。返回与非流式同构。"""
+        try:
+            return LLMRouter._assemble_google_stream(url, headers, payload, timeout)
+        except _NonSSEError as exc:
+            try:
+                body = json.loads(exc.body)
+            except ValueError as parse_exc:
+                raise LLMError(
+                    f"上游未按 SSE 返回（非流式 JSON 解析失败）: {exc.body[:200]}") from parse_exc
+            chunks = body if isinstance(body, list) else [body]
+            content_parts: list[str] = []
+            tool_calls: list[dict] = []
+            usage: dict = {}
+            for chunk in chunks:
+                if not isinstance(chunk, dict):
+                    continue
+                if chunk.get("error"):
+                    raise LLMError(f"上游错误: {str(chunk['error'])[:300]}")
+                parsed = LLMRouter._parse_google_response(chunk)
+                if parsed["content"]:
+                    content_parts.append(parsed["content"])
+                for tc in parsed["tool_calls"]:
+                    tc["id"] = f"call_{len(tool_calls) + 1}"
+                    tool_calls.append(tc)
+                chunk_usage = LLMRouter._norm_usage_google(chunk)
+                if chunk_usage.get("prompt_tokens") or chunk_usage.get("completion_tokens"):
+                    usage = chunk_usage
+            return {"content": "".join(content_parts), "tool_calls": tool_calls,
+                    "usage": usage}
+
+    @staticmethod
+    def _assemble_google_stream(url: str, headers: dict, payload: dict,
+                                timeout: float = 300.0) -> dict:
+        content_parts: list[str] = []
+        tool_calls: list[dict] = []
+        usage: dict = {}
+        saw_finish = False
+        for data in LLMRouter._iter_sse(url, headers, payload, timeout):
+            if data == "[DONE]":
+                continue
+            try:
+                event = json.loads(data)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("error"):
+                raise LLMError(f"上游流式错误: {str(event['error'])[:300]}")
+            if isinstance(event.get("usageMetadata"), dict):
+                usage = LLMRouter._norm_usage_google(event)
+            candidates = event.get("candidates")
+            if not isinstance(candidates, list):
+                continue
+            for cand in candidates:
+                if not isinstance(cand, dict):
+                    continue
+                if cand.get("finishReason"):
+                    saw_finish = True
+                raw_parts = ((cand.get("content") or {}).get("parts") or []) \
+                    if isinstance(cand.get("content"), dict) else []
+                for part in raw_parts:
+                    if not isinstance(part, dict):
+                        continue
+                    text = part.get("text")
+                    if isinstance(text, str) and text:
+                        content_parts.append(text)
+                    fc = part.get("functionCall")
+                    if isinstance(fc, dict) and fc.get("name"):
+                        args = fc.get("args")
+                        if not isinstance(args, dict):
+                            args = _parse_tool_arguments(args)
+                        tool_calls.append({"id": f"call_{len(tool_calls) + 1}",
+                                           "name": str(fc.get("name")),
+                                           "arguments": args})
+        if not saw_finish and not content_parts and not tool_calls:
+            raise LLMError("流式响应不完整：Gemini 流未收到 finishReason 且无内容（可能被提前掐断）")
         return {"content": "".join(content_parts), "tool_calls": tool_calls, "usage": usage}
 
     def _chat_responses(self, cfg: ProviderConfig, model: str, messages: list[dict], tools: list[dict] | None, timeout: float = 300.0) -> dict:

@@ -547,7 +547,7 @@ class TestPanelXssHardening(unittest.TestCase):
     # 不保留白名单豁免项；新增插值必须用 esc() 包裹。
     WHITELIST: dict[str, str] = {}
     # 当前清点：全部插值均为 esc() 包裹，0 处白名单豁免
-    ESC_COUNT = 79
+    ESC_COUNT = 81
     WHITELIST_COUNT = 0
 
     def test_no_bare_interpolations(self):
@@ -616,6 +616,203 @@ class TestSystemSkills(unittest.TestCase):
             desc = by_dir[name]["description"].strip()
             self.assertNotIn(desc, ("|", ">", "|-", ">-", ""))
             self.assertGreater(len(desc), 20)
+
+
+class TestPanelSystemManagement(unittest.TestCase):
+    """控制台系统管理：LLM Provider 增删改测、用户技能、自定义工具、范围白名单。"""
+
+    def setUp(self):
+        import os
+
+        from fastapi.testclient import TestClient
+
+        from camty.api import app as app_mod
+
+        self.tmp = tempfile.mkdtemp()
+        self.eng = make_eng(self.tmp)
+        self.vault = Path(self.tmp) / "keys.json"
+        self.skill_dir = Path(self.tmp) / "user-skills"
+        self.tools_file = Path(self.tmp) / "tools.local.json"
+        self._env_keys = ("CAMTY_VAULT", "CAMTY_SKILL_USER_DIR", "CAMTY_TOOLS_FILE",
+                          "CAMTY_PANEL_TOKEN", "CAMTY_MASTER_KEY")
+        self._old_env = {k: os.environ.get(k) for k in self._env_keys}
+        os.environ["CAMTY_VAULT"] = str(self.vault)
+        os.environ["CAMTY_SKILL_USER_DIR"] = str(self.skill_dir)
+        os.environ["CAMTY_TOOLS_FILE"] = str(self.tools_file)
+        os.environ.pop("CAMTY_PANEL_TOKEN", None)
+        os.environ.pop("CAMTY_MASTER_KEY", None)
+        app_mod._reset_panel_token_for_tests()
+        self.token = app_mod._panel_token()
+        self.auth = {"Authorization": f"Bearer {self.token}"}
+        app_mod._ENGAGEMENTS[self.eng.name] = self.eng
+        self.client = TestClient(app_mod.app)
+        self.app_mod = app_mod
+
+    def tearDown(self):
+        import os
+
+        self.app_mod._ENGAGEMENTS.pop(self.eng.name, None)
+        for key, value in self._old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.app_mod._reset_panel_token_for_tests()
+
+    def test_llm_provider_crud_google_kind(self):
+        from camty.llm.router import LLMRouter
+
+        resp = self.client.post("/api/system/llm", headers=self.auth, json={
+            "name": "gem", "kind": "google",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            "api_key": "k-123456789", "models": {"decide": "gemini-2.5-pro"}})
+        self.assertEqual(resp.status_code, 200)
+        data = self.client.get("/api/system/llm", headers=self.auth).json()
+        self.assertIn("google", data["kinds"])
+        prov = next(p for p in data["providers"] if p["name"] == "gem")
+        self.assertEqual(prov["kind"], "google")
+        self.assertEqual(prov["masked_key"], "k-12...6789")
+        # 编辑：api_key 留空保留原值，models 更新
+        resp = self.client.post("/api/system/llm", headers=self.auth, json={
+            "name": "gem", "kind": "google",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            "api_key": "", "models": {"decide": "gemini-2.5-flash"}})
+        self.assertEqual(resp.status_code, 200)
+        router = LLMRouter(self.vault)
+        self.assertEqual(router.providers["gem"].api_key, "k-123456789")
+        self.assertEqual(router.providers["gem"].models["decide"], "gemini-2.5-flash")
+        # 非法协议 / 名称
+        resp = self.client.post("/api/system/llm", headers=self.auth, json={
+            "name": "bad", "kind": "nope", "base_url": "https://x"})
+        self.assertEqual(resp.status_code, 400)
+        resp = self.client.post("/api/system/llm", headers=self.auth, json={
+            "name": "../bad", "kind": "openai", "base_url": "https://x"})
+        self.assertEqual(resp.status_code, 400)
+        # 删除
+        resp = self.client.delete("/api/system/llm/gem", headers=self.auth)
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("gem", LLMRouter(self.vault).providers)
+        self.assertEqual(self.client.delete("/api/system/llm/gem", headers=self.auth).status_code, 404)
+
+    def test_llm_test_endpoint(self):
+        from unittest import mock as _mock
+
+        from camty.llm.router import LLMRouter
+
+        resp = self.client.post("/api/system/llm", headers=self.auth, json={
+            "name": "gem", "kind": "google",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            "api_key": "k-123456789", "models": {"decide": "gemini-2.5-pro"}})
+        self.assertEqual(resp.status_code, 200)
+        with _mock.patch.object(LLMRouter, "_chat_google",
+                                return_value={"content": "pong", "tool_calls": [], "usage": {}}):
+            resp = self.client.post("/api/system/llm/test", headers=self.auth, json={"name": "gem"})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["model"], "gemini-2.5-pro")
+        self.assertEqual(body["reply"], "pong")
+        resp = self.client.post("/api/system/llm/test", headers=self.auth, json={"name": "missing"})
+        self.assertEqual(resp.status_code, 404)
+
+    def test_user_skill_create_edit_delete(self):
+        resp = self.client.post("/api/system/skills", headers=self.auth, json={
+            "name": "my-check", "description": "我的检查清单", "body": "# 步骤\n1. 检查"})
+        self.assertEqual(resp.status_code, 200)
+        md = self.skill_dir / "my-check" / "SKILL.md"
+        self.assertTrue(md.is_file())
+        self.assertTrue((self.skill_dir / "my-check" / ".user").is_file())
+        data = self.client.get("/api/system/skills", headers=self.auth).json()
+        item = next(s for s in data["skills"] if s["dir"] == "my-check")
+        self.assertTrue(item["user"])
+        self.assertEqual(item["description"], "我的检查清单")
+        detail = self.client.get("/api/system/skills/my-check", headers=self.auth).json()
+        self.assertIn("检查", detail["body"])
+        # 覆盖同名内置技能被拒
+        resp = self.client.post("/api/system/skills", headers=self.auth, json={
+            "name": "api-security", "description": "x", "body": "y"})
+        self.assertEqual(resp.status_code, 409)
+        # 非法名称
+        resp = self.client.post("/api/system/skills", headers=self.auth, json={
+            "name": "../evil", "description": "x", "body": "y"})
+        self.assertEqual(resp.status_code, 400)
+        # 编辑（同用户技能允许覆盖）
+        resp = self.client.post("/api/system/skills", headers=self.auth, json={
+            "name": "my-check", "description": "更新后的描述", "body": "# 新正文"})
+        self.assertEqual(resp.status_code, 200)
+        detail = self.client.get("/api/system/skills/my-check", headers=self.auth).json()
+        self.assertIn("新正文", detail["body"])
+        # 删除
+        resp = self.client.delete("/api/system/skills/my-check", headers=self.auth)
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse((self.skill_dir / "my-check").exists())
+        # 内置技能不可删
+        resp = self.client.delete("/api/system/skills/api-security", headers=self.auth)
+        self.assertIn(resp.status_code, (400, 404))
+
+    def test_custom_tool_register_and_remove(self):
+        from camty.tools import find_tool
+
+        fake = Path(self.tmp) / "faketool.bin"
+        fake.write_text("x", encoding="utf-8")
+        resp = self.client.post("/api/system/tools", headers=self.auth,
+                                json={"name": "faketool", "path": str(fake)})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(find_tool("faketool"), str(fake))
+        data = self.client.get("/api/system/tools", headers=self.auth).json()
+        self.assertTrue(any(c["name"] == "faketool" and c["exists"] for c in data["custom"]))
+        resp = self.client.delete("/api/system/tools/faketool", headers=self.auth)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsNone(find_tool("faketool"))
+        self.assertEqual(self.client.delete("/api/system/tools/faketool",
+                                            headers=self.auth).status_code, 404)
+        resp = self.client.post("/api/system/tools", headers=self.auth,
+                                json={"name": "bad", "path": str(Path(self.tmp) / "nope.exe")})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_whitelist_add_remove_persist(self):
+        from camty.agent.state import Engagement
+        from camty.guardrail.scope import ScopeError
+
+        resp = self.client.post(f"/api/engagements/{self.eng.name}/whitelist",
+                                headers=self.auth,
+                                json={"kind": "domain", "value": "extra.example.org"})
+        self.assertEqual(resp.status_code, 200)
+        resp = self.client.post(f"/api/engagements/{self.eng.name}/whitelist",
+                                headers=self.auth, json={"kind": "ip", "value": "203.0.113.9"})
+        self.assertEqual(resp.status_code, 200)
+        self.eng.scope.require("203.0.113.9")
+        data = self.client.get(f"/api/engagements/{self.eng.name}/whitelist",
+                               headers=self.auth).json()
+        self.assertIn("extra.example.org", data["domains"])
+        self.assertIn("extra.example.org", data["extra"]["domains"])
+        self.assertIn("203.0.113.9", data["ips"])
+        # 重启后仍生效（scope_extra 持久化在 state.db）
+        reloaded = Engagement(self.eng.cfg_path)
+        reloaded.scope.require("203.0.113.9")
+        self.assertIn("extra.example.org", reloaded.cfg["scope"]["domains"])
+        # 重复添加返回 exists
+        resp = self.client.post(f"/api/engagements/{self.eng.name}/whitelist",
+                                headers=self.auth, json={"kind": "ip", "value": "203.0.113.9"})
+        self.assertEqual(resp.json()["status"], "exists")
+        # 移除面板添加项
+        resp = self.client.delete(f"/api/engagements/{self.eng.name}/whitelist",
+                                  params={"kind": "ip", "value": "203.0.113.9"},
+                                  headers=self.auth)
+        self.assertEqual(resp.status_code, 200)
+        with self.assertRaises(ScopeError):
+            self.eng.scope.require("203.0.113.9")
+        # YAML 自带条目不可从面板移除
+        resp = self.client.delete(f"/api/engagements/{self.eng.name}/whitelist",
+                                  params={"kind": "domain", "value": "example.com"},
+                                  headers=self.auth)
+        self.assertEqual(resp.status_code, 400)
+
+    def test_whitelist_validation_rejects_bad_values(self):
+        for kind, value in (("cidr", "not-a-cidr"), ("domain", "http://x"),
+                            ("domain", "a b"), ("ip", "999.1.1.1"), ("bad", "x")):
+            resp = self.client.post(f"/api/engagements/{self.eng.name}/whitelist",
+                                    headers=self.auth, json={"kind": kind, "value": value})
+            self.assertEqual(resp.status_code, 400, (kind, value, resp.text))
 
 
 if __name__ == "__main__":

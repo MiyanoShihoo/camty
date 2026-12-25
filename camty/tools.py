@@ -8,6 +8,7 @@ site 的脚本目录（Windows Scripts / POSIX bin，pip --user 安装的
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import site
@@ -49,9 +50,78 @@ def tools_dirs() -> list[Path]:
     return dirs
 
 
+CUSTOM_TOOLS_FILE_ENV = "CAMTY_TOOLS_FILE"
+
+
+def custom_tools_path() -> Path:
+    """自定义工具映射文件：CAMTY_TOOLS_FILE，默认当前目录 tools.local.json。"""
+    raw = os.environ.get(CUSTOM_TOOLS_FILE_ENV, "").strip()
+    return Path(raw).expanduser() if raw else Path.cwd() / "tools.local.json"
+
+
+def load_custom_tools() -> dict[str, str]:
+    path = custom_tools_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in data.items():
+        name = str(k).strip().lower()
+        target = str(v).strip()
+        if name and target:
+            out[name] = target
+    return out
+
+
+def save_custom_tools(mapping: dict[str, str]) -> Path:
+    path = custom_tools_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def add_custom_tool(name: str, path: str) -> dict:
+    """注册自定义工具路径（面板/CLI 用；优先级高于工具目录与 PATH）。"""
+    name = str(name or "").strip()
+    target = str(path or "").strip().strip('"')
+    if not name or any(ch.isspace() for ch in name):
+        raise ValueError("工具名不能为空且不能包含空白")
+    if not target:
+        raise ValueError("工具路径不能为空")
+    p = Path(target).expanduser()
+    if not p.is_file():
+        raise ValueError(f"工具文件不存在: {target}")
+    mapping = load_custom_tools()
+    mapping[name.lower()] = str(p)
+    save_custom_tools(mapping)
+    return {"name": name, "path": str(p)}
+
+
+def remove_custom_tool(name: str) -> bool:
+    key = str(name or "").strip().lower()
+    mapping = load_custom_tools()
+    if key not in mapping:
+        return False
+    mapping.pop(key, None)
+    save_custom_tools(mapping)
+    return True
+
+
 def find_tool(name: str) -> str | None:
-    """返回工具可执行文件路径；工具目录（根 + 两层子目录）找不到再查 PATH。"""
-    exe = name if name.lower().endswith(".exe") or "." in name else (
+    """返回工具可执行文件路径；自定义映射 > 工具目录（根 + 两层子目录）> PATH。"""
+    lowered = name.lower()
+    custom = load_custom_tools()
+    keys = [lowered]
+    if lowered.endswith(".exe"):
+        keys.append(lowered[:-4])
+    for key in keys:
+        mapped = custom.get(key)
+        if mapped and Path(mapped).is_file():
+            return mapped
+    exe = name if lowered.endswith(".exe") or "." in name else (
         name + (".exe" if os.name == "nt" else "")
     )
     for base in tools_dirs():

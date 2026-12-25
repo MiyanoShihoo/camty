@@ -1,8 +1,6 @@
 # Camty
 
-> **Prerequisite & Disclaimer (must comply)**: Before using this program, you must have explicit, lawful authorization for the target systems and comply with all applicable local laws and regulations. This program is for authorized security testing and lawful research only. You bear sole responsibility for all consequences and legal liability arising from its use; the author and this tool accept no responsibility.
-
-Camty manages scope, audit logs, and reports for authorized security assessments. Reports can be exported to HTML, DOCX, and Markdown.
+Camty manages scope, audit logs, and reports for security assessments. Reports can be exported to HTML, DOCX, and Markdown.
 
 [简体中文](README.md) · [Releases](https://github.com/MiyanoShihoo/camty/releases)
 
@@ -18,6 +16,6 @@ Camty manages scope, audit logs, and reports for authorized security assessments
 - `browser-action` gained a `hover` action and records alert/print dialogs; `evidence-read` can read `browser-session-*.json` in the engagement directory.
 - Verify probes now match raw JSON response bodies and tolerate quote/whitespace variants, fixing false negatives on responses like `{"correct":true}`.
 
-[![Full regression: 610 tests passed](https://img.shields.io/badge/tests-610%20passed-brightgreen)](CHANGES.md)
+[![Full regression: 620 tests passed](https://img.shields.io/badge/tests-620%20passed-brightgreen)](CHANGES.md)
 
-Full regression: `python -m pytest tests/ -q` → 610-test self check passed (1 skipped); this branch contains 37 suites. The 610 tests (full suite) passed on Windows.
+Full regression: `python -m pytest tests/ -q` → 620-test self check passed (1 skipped); this branch contains 37 suites. The 620 tests (full suite) passed on Windows.

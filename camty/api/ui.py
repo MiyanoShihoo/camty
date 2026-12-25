@@ -415,6 +415,15 @@ canvas.graph-canvas{display:block;width:100%;height:auto;background:var(--code-b
 .form-field label{font-size:12px;font-weight:600;color:var(--text-2)}
 .form-field .inp{width:100%;font-family:'JetBrains Mono',Consolas,monospace;font-size:12px}
 .form-field .inp::placeholder{font-family:'Inter','Segoe UI','PingFang SC',sans-serif}
+.inp-area{width:100%;min-height:220px;background:var(--surface);border:1px solid var(--border-strong);color:var(--text);border-radius:8px;padding:10px 11px;font-size:12px;line-height:1.6;font-family:'JetBrains Mono','Cascadia Code',Consolas,monospace;outline:none;resize:vertical}
+.inp-area:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+.wl-row{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px dashed var(--border)}
+.wl-row:last-child{border-bottom:0}
+.wl-label{width:56px;flex:0 0 56px;color:var(--muted);font-size:12px;padding-top:3px}
+.wl-chips{display:flex;flex-wrap:wrap;gap:6px;flex:1}
+.wl-chip{display:inline-flex;align-items:center;gap:5px}
+.wl-x{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:0 2px}
+.wl-x:hover{color:var(--danger-text)}
 .form-actions{display:flex;gap:8px}
 .hint-text{font-size:12px;color:var(--muted);line-height:1.65;padding:10px 18px 0}
 .chat-shell{display:grid;grid-template-columns:290px minmax(0,1fr);background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;height:calc(100vh - 168px);min-height:500px}
@@ -597,6 +606,9 @@ let graphCache = {nodes: [], edges: []};
 let lastFindingsCount = 0;
 let lastActiveTasks = 0;
 let sseEng = '';
+let lastLlmProviders = [];
+let lastLlmKinds = [];
+let lastSkills = [];
 const tstate = {};
 const tcfg = {};
 
@@ -865,6 +877,24 @@ function renderSkeleton(tab){
     '<div class="sk-grid">' + '<div class="sk" style="height:104px"></div>'.repeat(4) + '</div>' +
     '<div class="sk" style="height:340px"></div></div>';
 }
+function renderNoEng(tab){
+  const main = $('#main');
+  updateNavBadges(0, 0);
+  if (!engList.length){
+    main.innerHTML = '<div class="page-wrap">' + pageHead(tab) +
+      '<div class="panel"><div class="empty">当前没有可用的交战配置<small>请在 engagements/ 目录下添加交战 YAML 配置后刷新</small></div></div></div>';
+    return;
+  }
+  const buttons = engList.map(e =>
+    '<button class="btn btn-ghost" data-act="pick-eng" data-eng="' + esc(e.name) + '">' +
+    esc(e.name) + (e.pack_title ? ' · ' + esc(e.pack_title) : '') + '</button>').join('');
+  main.innerHTML = '<div class="page-wrap">' + pageHead(tab, '', TAB_META[tab][0], '尚未选择交战 · 从下方或顶栏选择一个交战开始') +
+    '<div class="panel"><div class="panel-body" style="text-align:center;padding:44px 22px">' +
+    '<div style="font-size:15px;font-weight:650;margin-bottom:8px">请选择一个交战</div>' +
+    '<div class="muted" style="font-size:12.5px;margin-bottom:18px;line-height:1.7">首次打开默认不加载任何交战；选择后在本次会话内保持选中，可随时在顶栏切换。</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">' + buttons + '</div>' +
+    '</div></div></div>';
+}
 async function render(){
   const tab = activeTab();
   const seq = ++renderSeq;
@@ -874,10 +904,9 @@ async function render(){
   const prevScroll = main.scrollTop;
   lastRenderedTab = tab;
   document.title = (TAB_META[tab] ? TAB_META[tab][0] : '控制台') + ' · Camty';
-  if (evtSource){ evtSource.close(); evtSource = null; }
+  if (!eng && evtSource){ evtSource.close(); evtSource = null; sseEng = ''; }
   if (ENG_TABS[tab] && !eng){
-    main.innerHTML = '<div class="page-wrap">' + pageHead(tab) +
-      '<div class="panel"><div class="empty">当前没有可用的交战配置<small>请在 engagements/ 目录下添加交战 YAML 配置，或检查顶栏交战选择器</small></div></div></div>';
+    renderNoEng(tab);
     return;
   }
   renderSkeleton(tab);
@@ -911,15 +940,17 @@ async function render(){
 async function loadEngs(){
   const list = await api('/api/engagements');
   engList = (list || []).filter(e => e && !e.error);
-  const opts = (list || []).map(e => e.error
+  let opts = '<option value="">请选择交战…</option>';
+  opts += (list || []).map(e => e.error
     ? `<option value="${esc(e.name)}" disabled title="${esc(e.error)}">${esc(e.name)} · 配置错误</option>`
     : `<option value="${esc(e.name)}">${esc(e.name)}</option>`).join('');
   $('#engSel').innerHTML = opts;
   const saved = sessionStorage.getItem('camty_eng') || '';
   const names = engList.map(e => e.name);
-  eng = names.indexOf(saved) !== -1 ? saved : (names[0] || '');
+  eng = names.indexOf(saved) !== -1 ? saved : '';
   $('#engSel').value = eng;
   if (eng) sessionStorage.setItem('camty_eng', eng);
+  else sessionStorage.removeItem('camty_eng');
 }
 
 /* 仪表盘 */
@@ -1721,16 +1752,24 @@ async function vBlackboard(seq){
 async function vLlm(seq){
   const [sys, usage] = await Promise.all([api('/api/system/llm'), api('/api/usage?limit=30')]);
   if (seq !== renderSeq) return;
+  lastLlmProviders = sys.providers || [];
+  lastLlmKinds = sys.kinds || [];
   const t = usage.totals || {};
   const tokSum = Number(t.prompt_tokens || 0) + Number(t.completion_tokens || 0);
   const succRate = t.calls ? Math.round((t.calls - (t.errors || 0)) * 100 / t.calls) : 100;
-  const head = pageHead('llm', '<button class="btn btn-ghost" data-act="refresh">' + SVG.refresh + '刷新</button>');
+  const head = pageHead('llm',
+    '<button class="btn btn-brand" data-act="llm-add">+ 添加 Provider</button>' +
+    '<button class="btn btn-ghost" data-act="refresh">' + SVG.refresh + '刷新</button>');
 
-  const provCards = (sys.providers || []).map(p => {
+  const provCards = lastLlmProviders.map(p => {
     const roles = Object.entries(p.role_models || {});
     const roleHtml = roles.map(([r, m]) =>
       '<div class="role-cell"><span>' + esc(r) + '</span><b title="' + esc(m) + '">' + esc(m || '—') + '</b></div>').join('');
-    return '<div class="prov-card"><div class="prov-head"><span class="prov-name">' + esc(p.name) + '</span><span class="tag">' + esc(p.kind) + '</span></div>' +
+    return '<div class="prov-card"><div class="prov-head"><span class="prov-name">' + esc(p.name) + '</span>' +
+      '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="tag">' + esc(p.kind) + '</span>' +
+      '<button class="btn btn-ghost btn-sm" data-act="llm-edit" data-name="' + esc(p.name) + '">编辑</button>' +
+      '<button class="btn btn-ghost btn-sm" data-act="llm-test" data-name="' + esc(p.name) + '">测试</button>' +
+      '<button class="btn btn-danger btn-sm" data-act="llm-del" data-name="' + esc(p.name) + '">删除</button></div></div>' +
       '<div class="mono dim ellip" title="' + esc(p.base_url) + '">' + esc(p.base_url) + '</div>' +
       '<div class="dim mono">Key ' + esc(p.masked_key || '') + '</div>' +
       (roleHtml ? '<div class="role-grid">' + roleHtml + '</div>' : '') + '</div>';
@@ -1757,7 +1796,7 @@ async function vLlm(seq){
     </div>
     <div class="panel mb14">
       <div class="panel-head"><div class="panel-title">Provider 配置 <span class="count-badge">${esc((sys.providers || []).length)}</span></div>
-        <span class="dim">密钥已脱敏 · 角色模型来自当前 Vault 路由配置</span></div>
+        <span class="dim">支持 openai / responses / anthropic / google · 密钥已脱敏 · 可在此增删改</span></div>
       <div class="panel-body grid-auto" id="provGrid"></div>
     </div>
     <div class="panel mb14">
@@ -1771,7 +1810,7 @@ async function vLlm(seq){
     </div>
   </div>`;
 
-  document.getElementById('provGrid').innerHTML = provCards || '<div class="empty">（未配置 Provider 或 Vault 不可用）<small>请检查 CAMTY_VAULT 环境变量与 keys.json 配置</small></div>';
+  document.getElementById('provGrid').innerHTML = provCards || '<div class="empty">（尚未配置 Provider）<small>点击右上角「添加 Provider」配置模型与密钥</small></div>';
   setupT('provUsage', {
     items: byProv, cols: 5, size: 20, empty: '（暂无 Provider 调用统计）',
     head: '<tr><th>Provider</th><th>调用</th><th>失败</th><th>输入 / 输出 tok</th><th>Token 占比</th></tr>',
@@ -1808,9 +1847,12 @@ async function vSkills(seq){
   const d = await api('/api/system/skills');
   if (seq !== renderSeq) return;
   const skills = d.skills || [];
-  const head = pageHead('skills', searchBox('skillsPage', '搜索技能名称或描述…') +
+  lastSkills = skills;
+  const head = pageHead('skills',
+    '<button class="btn btn-brand" data-act="skill-add">+ 新增技能</button>' +
+    searchBox('skillsPage', '搜索技能名称或描述…') +
     '<button class="btn btn-ghost" data-act="refresh" title="重新加载">' + SVG.refresh + '</button>', 'Skill',
-    '内置与扩展技能库 · 共 ' + (d.total || skills.length) + ' 个技能');
+    '内置与用户技能库 · 共 ' + (d.total || skills.length) + ' 个技能 · 用户技能存放于 ~/.camty/skills');
   $('#main').innerHTML = head + `<div class="page-wrap"><div class="grid-auto" id="skillsGrid"></div></div>`;
   const draw = () => {
     const q = (document.getElementById('skillQ') || {}).value || '';
@@ -1818,9 +1860,14 @@ async function vSkills(seq){
     const html = list.map(s =>
       '<div class="skill-item"><div class="skill-top"><span class="skill-ico">' +
       '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/></svg></span>' +
-      '<span class="skill-name">' + esc(s.name) + '</span></div>' +
+      '<span class="skill-name">' + esc(s.name) + '</span>' +
+      (s.user ? '<span class="tag t-brand" style="margin-left:auto">自定义</span>' : '') + '</div>' +
       '<div class="skill-desc">' + esc(descText(s.description)) + '</div>' +
-      '<div class="skill-dir mono">skills/' + esc(s.dir) + '/SKILL.md</div></div>').join('');
+      '<div class="skill-dir mono" style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+      '<span>' + (s.user ? '~/.camty/skills/' : 'skills/') + esc(s.dir) + '/SKILL.md</span>' +
+      (s.user ? '<span style="display:flex;gap:4px"><button class="btn btn-ghost btn-sm" data-act="skill-edit" data-dir="' + esc(s.dir) + '">编辑</button>' +
+        '<button class="btn btn-danger btn-sm" data-act="skill-del" data-dir="' + esc(s.dir) + '">删除</button></span>' : '') +
+      '</div></div>').join('');
     const grid = document.getElementById('skillsGrid');
     if (grid) grid.innerHTML = html || '<div class="empty" style="grid-column:1/-1">没有匹配的技能</div>';
   };
@@ -1847,7 +1894,9 @@ async function vTools(seq){
   const missing = total - ready;
   const st = tGet('tools');
   st.f = ['', 'ready', 'miss'].indexOf(st.f) !== -1 ? st.f : '';
-  const head = pageHead('tools', '<button class="btn btn-ghost" data-act="refresh">' + SVG.refresh + '重新探测</button>');
+  const head = pageHead('tools',
+    '<button class="btn btn-brand" data-act="tool-add">+ 添加自定义工具</button>' +
+    '<button class="btn btn-ghost" data-act="refresh">' + SVG.refresh + '重新探测</button>');
   $('#main').innerHTML = head + `<div class="page-wrap">
   <div class="panel mb14"><div class="panel-body" style="display:flex;align-items:center;gap:22px;flex-wrap:wrap">
     <div><div class="dim" style="margin-bottom:4px">适配器就绪率</div>
@@ -1860,6 +1909,11 @@ async function vTools(seq){
       <button data-act="tool-seg" data-v="miss">${esc('仅缺失 ' + missing)}</button>
     </div>
   </div></div>
+  <div class="panel mb14">
+    <div class="panel-head"><div class="panel-title">自定义工具 <span class="count-badge">${esc((d.custom || []).length)}</span></div>
+      <span class="dim">用户添加的可执行文件映射（优先级高于工具目录与 PATH，同名可让缺失适配器变为就绪）</span></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:190px">工具名</th><th>可执行文件路径</th><th style="width:120px">状态</th><th style="width:100px">操作</th></tr></thead><tbody id="customToolBody"></tbody></table></div>
+  </div>
   <div class="panel">
     <div class="panel-head"><div class="panel-title">适配器清单 <span class="count-badge">${esc(tools.length)}</span></div>
       <span class="dim">路径来自 PATH 与本地工具目录探测</span></div>` +
@@ -1879,6 +1933,13 @@ async function vTools(seq){
       '<td><span class="ellip t2" style="max-width:340px" title="' + esc(t.description || '') + '">' + esc(t.description || '') + '</span></td></tr>'
   });
   document.querySelectorAll('#toolsSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === st.f));
+  const custom = d.custom || [];
+  const customRows = custom.map(c =>
+    '<tr><td class="mono strong nowrap">' + esc(c.name) + '</td>' +
+    '<td><div style="display:flex;align-items:center;gap:6px;max-width:480px"><span class="ellip mono dim" style="max-width:430px" title="' + esc(c.path) + '">' + esc(c.path) + '</span>' + copyIconBtn(c.path) + '</div></td>' +
+    '<td>' + (c.exists ? stateBadge('可用', 'ok') : stateBadge('文件缺失', 'err')) + '</td>' +
+    '<td><button class="btn btn-danger btn-sm" data-act="tool-del" data-name="' + esc(c.name) + '">删除</button></td></tr>').join('');
+  document.getElementById('customToolBody').innerHTML = customRows || emptyRow(4, '尚未添加自定义工具', '点击右上角「添加自定义工具」注册任意可执行文件路径');
 }
 
 /* 通知推送 */
@@ -1907,11 +1968,12 @@ async function vNotify(seq){
 /* 拦截规则与预授权 */
 async function vRules(seq){
   if (!eng) return;
-  const d = await api(engURL('/rules'));
+  const [d, wl] = await Promise.all([api(engURL('/rules')), api(engURL('/whitelist'))]);
   if (seq !== renderSeq) return;
   const rules = d.rules || [];
   const preauth = d.preauth || [];
   const blockedN = (d.blocked || []).length;
+  const wlTotal = (wl.domains || []).length + (wl.cidrs || []).length + (wl.ips || []).length;
   const head = pageHead('rules',
     '<button class="btn btn-ghost" data-act="switch-tab" data-tab="approvals">审批记录' +
       (blockedN ? ' <span class="count-badge">' + esc(blockedN) + '</span>' : '') + '</button>' +
@@ -1923,6 +1985,17 @@ async function vRules(seq){
       <span class="dim">工具执行前逐条匹配 · 防止真实破坏与越界</span></div>` +
     '<div class="toolbar">' + searchBox('rules', '搜索 ID / 说明 / 正则 / 适配器…') + '<span class="grow"></span><span class="dim">适配器标签可横向换行，正则完整展示</span></div>' +
   `<div id="tbox-rules"></div></div>
+  <div class="panel mb14">
+    <div class="panel-head"><div class="panel-title">白名单（范围白名单） <span class="count-badge">${esc(wlTotal)} 条</span></div>
+      <span class="dim">deny-by-default：白名单外的目标一律拒绝</span></div>
+    <div class="hint-text">范围白名单来自交战 YAML 的 <code>scope</code>（域名 / 网段 / IP）与面板追加；上方拦截规则是内置黑名单，下方预授权是审批放行白名单，范围白名单是工具可触达目标的硬边界。</div>
+    <div class="composer-row" style="padding:14px 18px 4px">
+      <span class="sel-wrap"><select id="wlKind" class="inp" style="width:150px"><option value="domain">域名 domain</option><option value="cidr">网段 cidr</option><option value="ip">IP 地址</option></select><svg class="sel-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span>
+      <input id="wlValue" class="inp" placeholder="如 example.com / 10.0.0.0/24 / 1.2.3.4">
+      <button class="btn btn-brand" id="wlAdd">添加白名单</button>
+    </div>
+    <div class="panel-body" id="wlBox" style="padding-top:6px"></div>
+  </div>
   <div class="panel">
     <div class="panel-head"><div class="panel-title">预授权 <span class="count-badge">${esc(preauth.length)} 条</span></div>
       <div style="display:flex;align-items:center;gap:10px"><span class="dim">匹配 adapter + 参数正则的请求跳过拦截，并记入审计</span>
@@ -1958,6 +2031,36 @@ async function vRules(seq){
     '<td class="t2">' + esc(r.note || '—') + '</td>' +
     '<td class="mono dim nowrap">' + esc(r.created_ts || '') + '</td></tr>').join('');
   document.getElementById('preTbody').innerHTML = preHtml || emptyRow(4, '（暂无预授权）', '未添加预授权时，所有工具调用均受内置规则保护');
+
+  const extraWl = wl.extra || {};
+  const wlGroup = (label, key, vals, extraVals) => {
+    if (!vals || !vals.length) return '';
+    const chips = vals.map(v => {
+      const isExtra = (extraVals || []).indexOf(v) !== -1;
+      return '<span class="wl-chip"><span class="tag">' + esc(v) + '</span>' +
+        (isExtra ? '<button class="wl-x" data-act="wl-del" data-kind="' + esc(key) + '" data-value="' + esc(v) + '" title="移除（面板添加）">×</button>'
+                 : '<span class="dim" title="来自交战 YAML scope">yaml</span>') + '</span>';
+    }).join('');
+    return '<div class="wl-row"><span class="wl-label">' + esc(label) + '</span><div class="wl-chips">' + chips + '</div></div>';
+  };
+  const wlHtml = wlGroup('域名', 'domains', wl.domains, extraWl.domains) +
+    wlGroup('网段', 'cidrs', wl.cidrs, extraWl.cidrs) +
+    wlGroup('IP', 'ips', wl.ips, extraWl.ips);
+  document.getElementById('wlBox').innerHTML = wlHtml || '<div class="empty" style="padding:12px 0">（白名单为空：所有目标都会被拒绝，请先添加范围）</div>';
+  const doAddWl = async () => {
+    const kind = document.getElementById('wlKind').value;
+    const value = (document.getElementById('wlValue').value || '').trim();
+    if (!value){ toast('请输入白名单值', 'err'); document.getElementById('wlValue').focus(); return; }
+    try {
+      const r = await postJSON(engURL('/whitelist'), {kind, value});
+      toast(r.status === 'exists' ? '该条目已存在' : ('已加入白名单：' + value), r.status === 'exists' ? 'info' : 'ok');
+      render();
+    } catch (e) {
+      if (String(e && e.message) !== 'unauthorized') toast('添加失败：' + (e && e.message ? e.message : e), 'err');
+    }
+  };
+  document.getElementById('wlAdd').onclick = doAddWl;
+  document.getElementById('wlValue').onkeydown = ev => { if (enterKey(ev)) doAddWl(); };
 
   const doAddPre = async () => {
     const adapter = (document.getElementById('preAdapter').value || '').trim();
@@ -2079,6 +2182,136 @@ async function vConfig(seq){
 }
 """
 PAGE += r"""
+
+/* 控制台表单：LLM Provider / 用户技能 / 自定义工具 */
+const LLM_KIND_HINTS = {
+  openai: 'https://api.openai.com/v1',
+  responses: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com',
+  google: 'https://generativelanguage.googleapis.com/v1beta'
+};
+const LLM_KIND_LABELS = {
+  openai: 'openai · Chat Completions',
+  responses: 'responses · OpenAI Responses 原生',
+  anthropic: 'anthropic · Messages 原生',
+  google: 'google · Gemini 原生'
+};
+function openLlmForm(p){
+  const isEdit = !!p;
+  const cur = p || {name: '', kind: 'openai', base_url: '', models: {}};
+  const models = cur.models || {};
+  const kinds = (lastLlmKinds && lastLlmKinds.length) ? lastLlmKinds : ['openai', 'responses', 'anthropic', 'google'];
+  const kindOpts = kinds.map(k => '<option value="' + esc(k) + '"' + (k === (cur.kind || 'openai') ? ' selected' : '') + '>' +
+    esc(LLM_KIND_LABELS[k] || k) + '</option>').join('');
+  const body = '<div class="form-field" style="margin-bottom:12px"><label for="llmName">名称 name</label>' +
+    '<input id="llmName" class="inp" value="' + esc(cur.name || '') + '"' + (isEdit ? ' disabled' : '') + ' placeholder="如 openai / claude / gemini" autocomplete="off"></div>' +
+    '<div class="form-field" style="margin-bottom:12px"><label for="llmKind">协议 kind</label>' +
+    '<select id="llmKind" class="inp" style="width:100%">' + kindOpts + '</select></div>' +
+    '<div class="form-field" style="margin-bottom:12px"><label for="llmBase">Base URL</label>' +
+    '<input id="llmBase" class="inp" value="' + esc(cur.base_url || '') + '" placeholder="' + esc(LLM_KIND_HINTS[cur.kind || 'openai'] || '') + '" autocomplete="off"></div>' +
+    '<div class="form-field" style="margin-bottom:12px"><label for="llmKey">API Key</label>' +
+    '<input id="llmKey" class="inp" type="password" autocomplete="new-password" placeholder="' + esc(isEdit ? '已设置（留空保持不变）' : '粘贴 API Key') + '"></div>' +
+    '<div class="sec-h">角色模型（留空表示该角色不使用此 Provider）</div>' +
+    '<div class="grid2 eq">' +
+      '<div class="form-field"><label>recon</label><input id="llmModelRecon" class="inp" value="' + esc(models.recon || '') + '"></div>' +
+      '<div class="form-field"><label>decide</label><input id="llmModelDecide" class="inp" value="' + esc(models.decide || '') + '"></div>' +
+      '<div class="form-field"><label>report</label><input id="llmModelReport" class="inp" value="' + esc(models.report || '') + '"></div>' +
+      '<div class="form-field"><label>default（兜底）</label><input id="llmModelDefault" class="inp" value="' + esc(models.default || '') + '"></div>' +
+    '</div>' +
+    '<div class="drawer-foot"><button class="btn btn-brand" id="llmSaveBtn">保存 Provider</button>' +
+    '<button class="btn btn-ghost" data-act="close-modal">取消</button>' +
+    '<span class="dim">保存后立即写入当前 Vault</span></div>';
+  openDrawer(isEdit ? ('编辑 Provider · ' + (cur.name || '')) : '新增 Provider', '支持 openai / responses / anthropic / google 四种协议', body);
+  const kindSel = document.getElementById('llmKind');
+  const baseInp = document.getElementById('llmBase');
+  if (kindSel && baseInp){
+    kindSel.onchange = () => { baseInp.placeholder = LLM_KIND_HINTS[kindSel.value] || ''; };
+  }
+  document.getElementById('llmSaveBtn').onclick = async () => {
+    const name = (document.getElementById('llmName').value || '').trim();
+    const kind = document.getElementById('llmKind').value;
+    const baseUrl = (document.getElementById('llmBase').value || '').trim();
+    const apiKey = (document.getElementById('llmKey').value || '').trim();
+    const mdl = {
+      recon: (document.getElementById('llmModelRecon').value || '').trim(),
+      decide: (document.getElementById('llmModelDecide').value || '').trim(),
+      report: (document.getElementById('llmModelReport').value || '').trim(),
+      default: (document.getElementById('llmModelDefault').value || '').trim()
+    };
+    if (!name){ toast('请填写 Provider 名称', 'err'); return; }
+    if (!baseUrl){ toast('请填写 Base URL', 'err'); return; }
+    const btn = document.getElementById('llmSaveBtn');
+    btn.disabled = true;
+    try {
+      await postJSON('/api/system/llm', {name, kind, base_url: baseUrl, api_key: apiKey, models: mdl});
+      toast('已保存 Provider：' + name, 'ok');
+      closeOverlay();
+      render();
+    } catch (e) {
+      if (String(e && e.message) !== 'unauthorized') toast('保存失败：' + (e && e.message ? e.message : e), 'err');
+      btn.disabled = false;
+    }
+  };
+}
+function openSkillForm(skill){
+  const isEdit = !!skill;
+  const cur = skill || {name: '', description: '', body: ''};
+  const body = '<div class="form-field" style="margin-bottom:12px"><label for="skName">技能标识（目录名）</label>' +
+    '<input id="skName" class="inp" value="' + esc(cur.name || '') + '"' + (isEdit ? ' disabled' : '') + ' placeholder="如 my-web-checklist（字母/数字/._-）" autocomplete="off"></div>' +
+    '<div class="form-field" style="margin-bottom:12px"><label for="skDesc">描述 description</label>' +
+    '<input id="skDesc" class="inp" value="' + esc(cur.description || '') + '" placeholder="一句话说明技能能力与使用场景"></div>' +
+    '<div class="form-field" style="margin-bottom:12px"><label for="skBody">正文（Markdown）</label>' +
+    '<textarea id="skBody" class="inp-area" placeholder="步骤、命令、检查清单…">' + esc(cur.body || '') + '</textarea></div>' +
+    '<div class="drawer-foot"><button class="btn btn-brand" id="skSaveBtn">保存技能</button>' +
+    '<button class="btn btn-ghost" data-act="close-modal">取消</button>' +
+    '<span class="dim">写入 ~/.camty/skills/&lt;名称&gt;/SKILL.md，skill-lookup 立即可检索</span></div>';
+  openDrawer(isEdit ? ('编辑技能 · ' + (cur.name || '')) : '新增技能', '用户技能目录：~/.camty/skills', body);
+  document.getElementById('skSaveBtn').onclick = async () => {
+    const name = (document.getElementById('skName').value || '').trim();
+    const description = (document.getElementById('skDesc').value || '').trim();
+    const bodyText = (document.getElementById('skBody').value || '').trim();
+    if (!name){ toast('请填写技能标识', 'err'); return; }
+    if (!description){ toast('请填写描述', 'err'); return; }
+    const btn = document.getElementById('skSaveBtn');
+    btn.disabled = true;
+    try {
+      await postJSON('/api/system/skills', {name, description, body: bodyText});
+      toast('已保存技能：' + name, 'ok');
+      closeOverlay();
+      render();
+    } catch (e) {
+      if (String(e && e.message) !== 'unauthorized') toast('保存失败：' + (e && e.message ? e.message : e), 'err');
+      btn.disabled = false;
+    }
+  };
+}
+function openToolForm(){
+  const body = '<div class="form-field" style="margin-bottom:12px"><label for="toolName">工具名（适配器 binary 名或自定义命令名）</label>' +
+    '<input id="toolName" class="inp" placeholder="如 nuclei / httpx / 自定义名称" autocomplete="off"></div>' +
+    '<div class="form-field" style="margin-bottom:12px"><label for="toolPath">可执行文件路径</label>' +
+    '<input id="toolPath" class="inp" placeholder="如 E:/AI tools/nuclei/nuclei.exe" autocomplete="off"></div>' +
+    '<div class="drawer-foot"><button class="btn btn-brand" id="toolSaveBtn">保存工具</button>' +
+    '<button class="btn btn-ghost" data-act="close-modal">取消</button>' +
+    '<span class="dim">保存到 tools.local.json（已加入 .gitignore）</span></div>';
+  openDrawer('添加自定义工具', '把任意可执行文件注册给适配器或 CLI 使用', body);
+  document.getElementById('toolSaveBtn').onclick = async () => {
+    const name = (document.getElementById('toolName').value || '').trim();
+    const path = (document.getElementById('toolPath').value || '').trim();
+    if (!name || !path){ toast('请填写工具名与路径', 'err'); return; }
+    const btn = document.getElementById('toolSaveBtn');
+    btn.disabled = true;
+    try {
+      await postJSON('/api/system/tools', {name, path});
+      toast('已添加自定义工具：' + name, 'ok');
+      closeOverlay();
+      render();
+    } catch (e) {
+      if (String(e && e.message) !== 'unauthorized') toast('保存失败：' + (e && e.message ? e.message : e), 'err');
+      btn.disabled = false;
+    }
+  };
+}
+
 /* 报告与命令面板 */
 function openReport(){
   if (!eng){ toast('请先选择交战', 'info'); return; }
@@ -2196,6 +2429,103 @@ document.addEventListener('click', ev => {
     document.querySelectorAll('#toolsSeg button').forEach(x => x.classList.toggle('active', x.dataset.v === st.f));
     drawT('tools');
   }
+  else if (act === 'pick-eng'){
+    const name = b.dataset.eng || '';
+    if (name){
+      eng = name;
+      sessionStorage.setItem('camty_eng', eng);
+      $('#engSel').value = eng;
+      liveMap = {};
+      qaSel = 0;
+      Object.keys(tstate).forEach(k => { delete tstate[k]; });
+      render();
+    }
+  }
+  else if (act === 'llm-add') openLlmForm(null);
+  else if (act === 'llm-edit'){
+    const p = lastLlmProviders.find(x => x.name === (b.dataset.name || ''));
+    if (p) openLlmForm(p); else toast('未找到 Provider', 'err');
+  }
+  else if (act === 'llm-del'){
+    const name = b.dataset.name || '';
+    (async () => {
+      const ok = await confirmBox('删除 Provider？', '将从 Vault 中移除 ' + name + ' 及其角色模型配置，不可恢复。', '确认删除');
+      if (!ok) return;
+      try {
+        await api('/api/system/llm/' + encodeURIComponent(name), {method: 'DELETE'});
+        toast('已删除 Provider：' + name, 'ok');
+        render();
+      } catch (e) {
+        if (String(e && e.message) !== 'unauthorized') toast('删除失败：' + (e && e.message ? e.message : e), 'err');
+      }
+    })();
+  }
+  else if (act === 'llm-test'){
+    const name = b.dataset.name || '';
+    (async () => {
+      toast('正在测试 ' + name + '…', 'info');
+      try {
+        const r = await postJSON('/api/system/llm/test', {name});
+        toast('测试通过 [' + (r.model || '') + ']：' + ((r.reply || '').slice(0, 80) || 'OK'), 'ok');
+      } catch (e) {
+        if (String(e && e.message) !== 'unauthorized') toast('测试失败：' + (e && e.message ? e.message : e), 'err');
+      }
+    })();
+  }
+  else if (act === 'skill-add') openSkillForm(null);
+  else if (act === 'skill-edit'){
+    const dir = b.dataset.dir || '';
+    (async () => {
+      try {
+        const detail = await api('/api/system/skills/' + encodeURIComponent(dir));
+        openSkillForm({name: detail.dir || dir, description: detail.description || '', body: detail.body || ''});
+      } catch (e) {
+        if (String(e && e.message) !== 'unauthorized') toast('读取失败：' + (e && e.message ? e.message : e), 'err');
+      }
+    })();
+  }
+  else if (act === 'skill-del'){
+    const dir = b.dataset.dir || '';
+    (async () => {
+      const ok = await confirmBox('删除用户技能？', '将删除 ~/.camty/skills/' + dir + ' 及其 SKILL.md，不可恢复。', '确认删除');
+      if (!ok) return;
+      try {
+        await api('/api/system/skills/' + encodeURIComponent(dir), {method: 'DELETE'});
+        toast('已删除技能：' + dir, 'ok');
+        render();
+      } catch (e) {
+        if (String(e && e.message) !== 'unauthorized') toast('删除失败：' + (e && e.message ? e.message : e), 'err');
+      }
+    })();
+  }
+  else if (act === 'tool-add') openToolForm();
+  else if (act === 'tool-del'){
+    const name = b.dataset.name || '';
+    (async () => {
+      const ok = await confirmBox('删除自定义工具？', '将移除工具映射 ' + name + '（不删除磁盘上的可执行文件）。', '确认删除');
+      if (!ok) return;
+      try {
+        await api('/api/system/tools/' + encodeURIComponent(name), {method: 'DELETE'});
+        toast('已删除自定义工具：' + name, 'ok');
+        render();
+      } catch (e) {
+        if (String(e && e.message) !== 'unauthorized') toast('删除失败：' + (e && e.message ? e.message : e), 'err');
+      }
+    })();
+  }
+  else if (act === 'wl-del'){
+    const kind = b.dataset.kind || '';
+    const value = b.dataset.value || '';
+    (async () => {
+      try {
+        await api(engURL('/whitelist') + '?kind=' + encodeURIComponent(kind) + '&value=' + encodeURIComponent(value), {method: 'DELETE'});
+        toast('已移除白名单：' + value, 'ok');
+        render();
+      } catch (e) {
+        if (String(e && e.message) !== 'unauthorized') toast('移除失败：' + (e && e.message ? e.message : e), 'err');
+      }
+    })();
+  }
 });
 document.addEventListener('input', ev => {
   const el = ev.target;
@@ -2229,11 +2559,13 @@ document.addEventListener('keydown', ev => {
 /* 顶栏与侧栏控件 */
 $('#engSel').onchange = () => {
   eng = $('#engSel').value || '';
-  sessionStorage.setItem('camty_eng', eng);
+  if (eng) sessionStorage.setItem('camty_eng', eng);
+  else sessionStorage.removeItem('camty_eng');
   liveMap = {};
   qaSel = 0;
   Object.keys(tstate).forEach(k => { delete tstate[k]; });
   closeOverlay();
+  if (!eng) updateNavBadges(0, 0);
   render();
 };
 $('#logoutBtn').onclick = logout;

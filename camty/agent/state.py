@@ -92,14 +92,15 @@ class Engagement:
             k: v for k, v in self.cfg.items() if isinstance(v, (str, int, float, bool))
         }
         self.ledger = Ledger()
-        self.scope = Scope(self.cfg.get("scope", {}))
         self.audit = Audit(self.dir / "audit.jsonl")
         self.db = StateDB(self.dir / "state.db")
         from camty.agent.assets import AssetGraph
 
         self.assets = AssetGraph(self.db)
-        self.ctx = RunContext(self.scope, self.audit, self.dir / "evidence", ledger=self.ledger, eng=self)
         self._load_state()
+        self._apply_scope_extra()
+        self.scope = Scope(self.cfg.get("scope", {}))
+        self.ctx = RunContext(self.scope, self.audit, self.dir / "evidence", ledger=self.ledger, eng=self)
 
     def _load_pack(self, pack_name: str) -> dict:
         for root in (self.cfg_path.parent.parent, Path.cwd()):
@@ -118,6 +119,22 @@ class Engagement:
     def _load_state(self) -> None:
         self.context.update(self.db.load_context())
         self.ledger.findings = [Finding(**f) for f in self.db.load_findings()]
+
+    def _apply_scope_extra(self) -> None:
+        """合并面板追加的范围白名单（context.scope_extra）到 cfg.scope。"""
+        extra = self.context.get("scope_extra") or {}
+        if not isinstance(extra, dict):
+            return
+        scope = self.cfg.setdefault("scope", {})
+        for key in ("domains", "cidrs", "ips"):
+            values = extra.get(key) or []
+            if not isinstance(values, list):
+                continue
+            current = list(scope.get(key) or [])
+            for value in values:
+                if value not in current:
+                    current.append(value)
+            scope[key] = current
 
     def anchor_audit(self) -> None:
         """把审计 (count, head_hash) 锚入 state.db，用于检测尾部截断。"""
