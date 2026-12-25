@@ -18,6 +18,6 @@ Camty 用于管理授权安全评估的项目范围、审计日志和评估报�
 - `browser-action` 新增 `hover` 动作并自动记录 alert/print 弹窗；`evidence-read` 允许读取交战目录下 `browser-session-*.json`。
 - verify 探针支持 JSON 响应体原始字符串与宽松匹配，修复 `{"correct":true}` 类响应误判。
 
-[![全量回归：609 项测试通过](https://img.shields.io/badge/tests-609%20passed-brightgreen)](CHANGES.md)
+[![全量回归：610 项测试通过](https://img.shields.io/badge/tests-610%20passed-brightgreen)](CHANGES.md)
 
-全量回归：`python -m pytest tests/ -q` → 609 项自检全部通过（1 项跳过）；本分支包含 37 个套件。
+全量回归：`python -m pytest tests/ -q` → 610 项自检全部通过（1 项跳过）；本分支包含 37 个套件。

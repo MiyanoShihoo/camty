@@ -543,51 +543,12 @@ def _extract_esc_body(page: str) -> str:
 class TestPanelXssHardening(unittest.TestCase):
     """P0-2：_PAGE 全部动态插值必须 esc() 包裹或显式白名单；token 改 sessionStorage；CSP 元标签。"""
 
-    # 显式白名单：逐个列明每处保留原因（插值原文 → 原因）。
-    # 除计数/长度外，仅两类额外豁免：行构造变量（内部动态插值全部 esc()）、
-    # 静态字面量三元/查表（分支均为字面量，无动态数据）。
-    WHITELIST: dict[str, str] = {
-        # sev()：esc 已内移函数体（纵深防御），调用点直接传原始值
-        "sev(f.severity)": "sev() 调用点，函数体已内部 esc()",
-        "s": "sev() 内部插值，函数体 esc(s) 后再插值",
-        # 行构造变量：所有单元格动态插值均 esc() 包裹后 join
-        "findingRows": "行构造（内部动态插值已全 esc）",
-        "assetRows": "行构造（内部动态插值已全 esc）",
-        "todoRows": "行构造（内部动态插值已全 esc）",
-        "recordRows": "行构造（内部动态插值已全 esc）",
-        "assetTreeRows": "行构造（内部动态插值已全 esc）",
-        "trafficRows": "行构造（内部动态插值已全 esc）",
-        "nodeRows": "行构造（内部动态插值已全 esc）",
-        "edgeRows": "行构造（内部动态插值已全 esc）",
-        "providerRows": "行构造（内部动态插值已全 esc）",
-        "recentRows": "行构造（内部动态插值已全 esc）",
-        "noteRows": "行构造（内部动态插值已全 esc）",
-        "providerCards": "行构造（内部动态插值已全 esc）",
-        "cards": "行构造（内部动态插值已全 esc）",
-        "ruleRows": "行构造（内部动态插值已全 esc）",
-        "preRows": "行构造（内部动态插值已全 esc）",
-        "sideRows": "行构造（内部动态插值已全 esc）",
-        "rows": "行构造（内部动态插值已全 esc）",
-        # 行构造 + 静态空表占位（三元分支均为字面量，无动态数据）
-        "noteRows || '<tr><td colspan=\"5\">（暂无）</td></tr>'": "行构造 + 静态空表字面量",
-        "preRows || '<tr><td colspan=\"4\">（暂无预授权）</td></tr>'": "行构造 + 静态空表字面量",
-        "rows || '<tr><td colspan=\"3\">（暂无拦截记录）</td></tr>'": "行构造 + 静态空表字面量",
-        "rows || '<tr><td colspan=\"4\">（无通知配置）</td></tr>'": "行构造 + 静态空表字面量",
-        "rows || '<tr><td colspan=\"5\">（暂无日志）</td></tr>'": "行构造 + 静态空表字面量",
-        "sideRows || '<div class=\"empty\">（暂无问答）</div>'": "行构造 + 静态空表字面量",
-        # 静态字面量三元/查表：分支均为字面量，无动态数据
-        "f.disposal==='fixed' ? '<span style=\"color:#2ecc71\">已修复</span>' : '开放'": "静态字面量三元",
-        ("r.verdict==='fixed' ? '<span style=\"color:#2ecc71\">已修复</span>' :"
-         " r.verdict==='reproduced' ? '<span style=\"color:#e74c3c\">仍可复现</span>' : '无法确认'"): "静态字面量三元",
-        "t.ready ? '<span class=\"pill ok\">就绪</span>' : '<span class=\"pill bad\">缺失</span>'": "静态字面量三元",
-        "e.ok ? '<span class=\"pill ok\">ok</span>' : '<span class=\"pill bad\">fail</span>'": "静态字面量三元",
-        "Object.hasOwn(colors, hit.kind) ? colors[hit.kind] : '#fff'": "固定色板查表（Object.hasOwn 守卫原型链）",
-    }
-    # 期望清点：esc() 包裹处数 / 白名单命中处数（新增插值必须显式归类，防止漏包）
-    # 当前清点：191 处插值 = 160 处 esc() + 31 处白名单（sev 内部/调用点 4、
-    # 行构造变量与静态空表占位 22、静态字面量三元/查表 5）
-    ESC_COUNT = 160
-    WHITELIST_COUNT = 31
+    # 模板全部插值均以 esc() 包裹（行 HTML 在模板外构建并经 esc 拼入或赋给 innerHTML），
+    # 不保留白名单豁免项；新增插值必须用 esc() 包裹。
+    WHITELIST: dict[str, str] = {}
+    # 当前清点：全部插值均为 esc() 包裹，0 处白名单豁免
+    ESC_COUNT = 79
+    WHITELIST_COUNT = 0
 
     def test_no_bare_interpolations(self):
         page = _panel_page()
@@ -641,6 +602,20 @@ class TestPanelXssHardening(unittest.TestCase):
         self.assertNotIn("localStorage", page)
         # 读写点：api() 读、401 写入、EventSource URL 构造处读
         self.assertGreaterEqual(page.count("sessionStorage"), 3)
+
+
+class TestSystemSkills(unittest.TestCase):
+    """system_skills：YAML 块标量 description（| / >）需解析为完整描述而非字面量。"""
+
+    def test_block_scalar_descriptions_parsed(self):
+        from camty.api.app import system_skills
+
+        by_dir = {s["dir"]: s for s in system_skills()["skills"]}
+        for name in ("binary-diff", "browser-automation"):
+            self.assertIn(name, by_dir)
+            desc = by_dir[name]["description"].strip()
+            self.assertNotIn(desc, ("|", ">", "|-", ">-", ""))
+            self.assertGreater(len(desc), 20)
 
 
 if __name__ == "__main__":

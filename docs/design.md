@@ -251,11 +251,11 @@ camty/
 │   ├── modules/sqli_probe.py    # 注入探测核心（纯函数）
 │   └── api/
 │       ├── app.py               # FastAPI 服务
-│       └── static/index.html    # Web 面板
+│       └── ui.py                # Web 面板（登录页 + 控制台模板）
 ├── packs/                       # 场景包（ext-web / int-ad）
 ├── playbooks/                   # 战术手册
 ├── engagements/                 # 交战实例（配置 + 证据 + 审计 + state.db）
-├── tests/                       # 回归测试（36 用例）
+├── tests/                       # 回归测试
 ├── README.md
 └── .gitignore
 ```
