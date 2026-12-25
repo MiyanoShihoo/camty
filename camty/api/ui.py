@@ -16,14 +16,14 @@ LOGIN_PAGE = r"""<!doctype html><html lang="zh" data-theme="dark"><head><meta ch
 <script>try{var t=sessionStorage.getItem('camty_theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
 <style>
 :root,html[data-theme="dark"]{
-  color-scheme:dark;--canvas:#0c0d0f;--surface:#131418;--surface-2:#191b20;--border:#252830;--border-strong:#363a46;
-  --text:#eceef3;--text-2:#a6acb9;--muted:#7f8594;--brand:#e5484d;--brand-hover:#f2555a;--brand-text:#ff7c80;
-  --brand-soft:rgba(229,72,77,.11);--brand-line:rgba(229,72,77,.38);--code-bg:#0e0f13;--stage-bg:#0a0b0e;--grid-line:rgba(255,255,255,.035);
+  color-scheme:dark;--canvas:#08090c;--surface:#14161c;--surface-2:#1a1d25;--border:#272b36;--border-strong:#3a4050;
+  --text:#eef0f5;--text-2:#aab1c0;--muted:#858c9c;--brand:#f04b52;--brand-hover:#ff5d64;--brand-text:#ff8389;
+  --brand-soft:rgba(240,75,82,.12);--brand-line:rgba(240,75,82,.38);--code-bg:#0c0e13;--stage-bg:#08090c;--grid-line:rgba(255,255,255,.035);
 }
 html[data-theme="light"]{
-  color-scheme:light;--canvas:#eeece7;--surface:#fbfaf7;--surface-2:#f3f1ec;--border:#e2dfd7;--border-strong:#c9c5ba;
-  --text:#1b1d22;--text-2:#50545e;--muted:#70747e;--brand:#d9383a;--brand-hover:#c52f31;--brand-text:#cf2f32;
-  --brand-soft:rgba(217,56,58,.08);--brand-line:rgba(217,56,58,.36);--code-bg:#f3f1ec;--stage-bg:#f3f1ec;--grid-line:rgba(20,20,30,.05);
+  color-scheme:light;--canvas:#eae7e0;--surface:#fdfcfa;--surface-2:#f2f0eb;--border:#e2dfd6;--border-strong:#c8c3b7;
+  --text:#191b20;--text-2:#4d525c;--muted:#6f737d;--brand:#d3322f;--brand-hover:#bc2a27;--brand-text:#c22d2b;
+  --brand-soft:rgba(211,50,47,.09);--brand-line:rgba(211,50,47,.36);--code-bg:#f4f2ed;--stage-bg:#f3f1ec;--grid-line:rgba(20,20,30,.05);
 }
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -32,7 +32,7 @@ body{margin:0;font-family:'Inter','SF Pro Text','Segoe UI',system-ui,-apple-syst
 .login-shell{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);min-height:100vh}
 .stage{position:relative;display:flex;flex-direction:column;justify-content:space-between;padding:38px 44px 30px;background:var(--stage-bg);border-right:1px solid var(--border);overflow:hidden;min-height:100vh}
 .stage::before{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);background-size:40px 40px;-webkit-mask-image:radial-gradient(circle at 50% 44%,#000 15%,transparent 74%);mask-image:radial-gradient(circle at 50% 44%,#000 15%,transparent 74%);pointer-events:none}
-.stage::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 65% 50% at 50% 42%,rgba(229,72,77,.11),transparent 70%);pointer-events:none}
+.stage::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 65% 50% at 50% 42%,rgba(240,75,82,.14),transparent 70%);pointer-events:none}
 .stage-top{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted);letter-spacing:.1em}
 .stage-top .mono{font-size:11px}
 .dot-live{display:inline-block;width:6px;height:6px;border-radius:50%;background:#34c77b;box-shadow:0 0 0 3px rgba(52,199,123,.14);margin-right:7px;vertical-align:1px}
@@ -72,8 +72,8 @@ body{margin:0;font-family:'Inter','SF Pro Text','Segoe UI',system-ui,-apple-syst
 .token-eye{background:transparent;border:0;color:var(--muted);width:40px;height:44px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border-radius:0 8px 8px 0}
 .token-eye:hover{color:var(--text)}
 .login-error{min-height:22px;font-size:12.5px;color:var(--brand-text);margin:10px 0 6px;line-height:1.5}
-.login-btn{width:100%;height:43px;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--brand);border:0;color:#fff;font-size:14px;font-weight:600;font-family:inherit;border-radius:9px;cursor:pointer;transition:background .14s}
-.login-btn:hover{background:var(--brand-hover)}
+.login-btn{width:100%;height:43px;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:linear-gradient(180deg,#f4575e,#e24148);border:0;color:#fff;font-size:14px;font-weight:600;font-family:inherit;border-radius:9px;cursor:pointer;transition:filter .14s;box-shadow:0 1px 0 rgba(255,255,255,.14) inset,0 6px 18px rgba(240,75,82,.24)}
+.login-btn:hover{filter:brightness(1.08)}
 .login-btn:disabled{opacity:.6;cursor:not-allowed}
 .login-hint{margin:24px 0 0;padding-top:18px;border-top:1px solid var(--border);font-size:12px;color:var(--muted);line-height:1.8}
 .login-hint code{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;padding:1px 6px;font-size:11.5px;color:var(--text-2)}
@@ -171,28 +171,28 @@ PAGE = r"""<!doctype html><html lang="zh" data-theme="dark"><head><meta charset=
 <style>
 :root,html[data-theme="dark"]{
   color-scheme:dark;
-  --canvas:#0b0c0e;--frame:#0f1014;--surface:#15161b;--surface-2:#1a1c22;--surface-3:#22252e;--popover:#181a20;
-  --border:#252832;--border-strong:#363b49;--text:#eceef3;--text-2:#a7adbb;--muted:#808696;
-  --brand:#e5484d;--brand-hover:#f2555a;--brand-text:#ff7c80;--brand-soft:rgba(229,72,77,.11);--brand-line:rgba(229,72,77,.36);
-  --ink-bg:#eceef3;--ink-fg:#131418;--ink-hover:#ffffff;
-  --ok:#34c77b;--ok-bg:rgba(52,199,123,.12);--ok-text:#4ade8e;
-  --info:#4d9fff;--info-bg:rgba(77,159,255,.12);--info-text:#74b6ff;
-  --warn:#e6a23c;--warn-bg:rgba(230,162,60,.13);--warn-text:#f0b95e;
-  --danger:#e5484d;--danger-bg:rgba(229,72,77,.12);--danger-text:#ff7c80;--crit-bg:rgba(217,56,67,.2);--crit-text:#ff858c;
-  --code-bg:#0d0e12;--backdrop:rgba(4,5,7,.62);--shadow-pop:0 24px 64px rgba(0,0,0,.52),0 0 0 1px rgba(255,255,255,.04);
-  --hover-soft:rgba(255,255,255,.028);--sk:rgba(255,255,255,.05);
+  --canvas:#08090c;--frame:#0d0f14;--surface:#14161c;--surface-2:#1a1d25;--surface-3:#242834;--popover:#171a21;
+  --border:#272b36;--border-strong:#3a4050;--text:#eef0f5;--text-2:#aab1c0;--muted:#858c9c;
+  --brand:#f04b52;--brand-hover:#ff5d64;--brand-text:#ff8389;--brand-soft:rgba(240,75,82,.12);--brand-line:rgba(240,75,82,.38);
+  --ink-bg:#eef0f5;--ink-fg:#111318;--ink-hover:#ffffff;
+  --ok:#34c77b;--ok-bg:rgba(52,199,123,.13);--ok-text:#55e094;
+  --info:#4d9fff;--info-bg:rgba(77,159,255,.13);--info-text:#7cbcff;
+  --warn:#e6a23c;--warn-bg:rgba(230,162,60,.14);--warn-text:#f3c067;
+  --danger:#f04b52;--danger-bg:rgba(240,75,82,.13);--danger-text:#ff8389;--crit-bg:rgba(217,56,67,.22);--crit-text:#ff8b92;
+  --code-bg:#0c0e13;--backdrop:rgba(3,4,7,.66);--shadow-pop:0 24px 64px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.05);
+  --hover-soft:rgba(255,255,255,.032);--sk:rgba(255,255,255,.05);
 }
 html[data-theme="light"]{
   color-scheme:light;
-  --canvas:#ece9e2;--frame:#f4f2ed;--surface:#fbfaf7;--surface-2:#f3f1ec;--surface-3:#e8e5dd;--popover:#ffffff;
-  --border:#e2dfd7;--border-strong:#c8c3b8;--text:#1b1d22;--text-2:#50545e;--muted:#6f737d;
-  --brand:#d9383a;--brand-hover:#c52f31;--brand-text:#cf2f32;--brand-soft:rgba(217,56,58,.08);--brand-line:rgba(217,56,58,.34);
-  --ink-bg:#1b1d22;--ink-fg:#fbfaf7;--ink-hover:#2e313a;
-  --ok:#1f9254;--ok-bg:rgba(31,146,84,.1);--ok-text:#187a45;
-  --info:#2575d8;--info-bg:rgba(37,117,216,.09);--info-text:#1d63b8;
-  --warn:#b9770e;--warn-bg:rgba(217,145,13,.13);--warn-text:#9a6107;
-  --danger:#d9383a;--danger-bg:rgba(217,56,58,.09);--danger-text:#c72d2f;--crit-bg:rgba(196,32,43,.13);--crit-text:#b31c26;
-  --code-bg:#f4f2ed;--backdrop:rgba(24,24,30,.32);--shadow-pop:0 24px 64px rgba(24,24,34,.16),0 0 0 1px rgba(24,24,34,.05);
+  --canvas:#eae7e0;--frame:#f3f1ec;--surface:#fdfcfa;--surface-2:#f2f0eb;--surface-3:#e7e4dc;--popover:#ffffff;
+  --border:#e2dfd6;--border-strong:#c8c3b7;--text:#191b20;--text-2:#4d525c;--muted:#6f737d;
+  --brand:#d3322f;--brand-hover:#bc2a27;--brand-text:#c22d2b;--brand-soft:rgba(211,50,47,.09);--brand-line:rgba(211,50,47,.36);
+  --ink-bg:#191b20;--ink-fg:#fdfcfa;--ink-hover:#2d3038;
+  --ok:#1c8c50;--ok-bg:rgba(28,140,80,.11);--ok-text:#16743f;
+  --info:#1f6fd1;--info-bg:rgba(31,111,209,.1);--info-text:#185eb0;
+  --warn:#b3740c;--warn-bg:rgba(214,142,12,.14);--warn-text:#955f06;
+  --danger:#d3322f;--danger-bg:rgba(211,50,47,.1);--danger-text:#bd2b28;--crit-bg:rgba(190,28,38,.13);--crit-text:#a81b24;
+  --code-bg:#f4f2ed;--backdrop:rgba(22,22,28,.34);--shadow-pop:0 24px 64px rgba(24,24,34,.16),0 0 0 1px rgba(24,24,34,.05);
   --hover-soft:rgba(20,20,30,.032);--sk:rgba(20,20,30,.06);
 }
 *{box-sizing:border-box}
@@ -203,13 +203,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:8px}
 ::-webkit-scrollbar-track{background:transparent}
+::selection{background:rgba(240,75,82,.35);color:#fff}
+html[data-theme="light"] ::selection{background:rgba(211,50,47,.2);color:var(--text)}
 .mono,code,pre{font-family:'JetBrains Mono','Cascadia Code','SFMono-Regular',Consolas,monospace}
 svg{flex:0 0 auto;vertical-align:middle}
 .app{display:flex;height:100vh;overflow:hidden}
 .sidebar{width:232px;flex:0 0 232px;display:flex;flex-direction:column;padding:18px 12px 14px;overflow:hidden;transition:width .16s ease,flex-basis .16s ease}
 .brand{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:2px 8px 18px;margin-bottom:12px;border-bottom:1px solid var(--border)}
 .brand-row{display:flex;align-items:center;gap:10px;width:100%}
-.brand-mark{width:32px;height:32px;color:var(--text)}
+.brand-mark{width:32px;height:32px;color:var(--text);filter:drop-shadow(0 0 10px rgba(240,75,82,.35))}
 .brand-word{display:flex;flex-direction:column;min-width:0}
 .brand-word b{font-size:15px;font-weight:800;letter-spacing:.2em;line-height:1.15}
 .brand-word span{font-size:10.5px;color:var(--muted);margin-top:3px;letter-spacing:.04em;white-space:nowrap}
@@ -222,7 +224,7 @@ nav button svg{color:var(--muted);transition:color .12s}
 nav button span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 nav button:hover{background:var(--surface-2);color:var(--text)}
 nav button:hover svg{color:var(--text-2)}
-nav button.active{background:var(--brand-soft);color:var(--brand-text);font-weight:600}
+nav button.active{background:linear-gradient(90deg,rgba(240,75,82,.18),rgba(240,75,82,.05));color:var(--brand-text);font-weight:600}
 nav button.active svg{color:var(--brand)}
 nav button.active::before{content:"";position:absolute;left:-4px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--brand)}
 .nav-badge{flex:0 0 auto!important;font-size:10.5px;font-weight:600;padding:0 6px;border-radius:5px;background:var(--brand);color:#fff;line-height:17px;font-variant-numeric:tabular-nums}
@@ -243,7 +245,8 @@ body.side-mini nav button.active::before{left:-8px}
 body.side-mini .nav-badge{position:absolute;top:3px;right:4px;width:6px;height:6px;padding:0;font-size:0;border-radius:50%}
 body.side-mini .op-row{justify-content:center;flex-direction:column}
 .side-backdrop{display:none}
-.viewport{flex:1;min-width:0;display:flex;flex-direction:column;margin:10px 10px 10px 0;background:var(--frame);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.viewport{flex:1;min-width:0;display:flex;flex-direction:column;margin:10px 10px 10px 0;background:radial-gradient(1100px 420px at 88% -12%,rgba(240,75,82,.07),transparent 62%),var(--frame);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+html[data-theme="light"] .viewport{background:radial-gradient(1100px 420px at 88% -12%,rgba(211,50,47,.055),transparent 62%),var(--frame)}
 .topbar{flex:0 0 auto;min-height:56px;display:flex;align-items:center;gap:10px;padding:9px 16px;border-bottom:1px solid var(--border);background:var(--frame);flex-wrap:wrap}
 .tb-div{width:1px;height:20px;background:var(--border);margin:0 2px;flex:0 0 auto}
 .palette-btn{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 10px;background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--muted);font-size:12px;cursor:pointer;min-width:220px;transition:border-color .12s,color .12s}
@@ -270,8 +273,8 @@ select.inp{cursor:pointer}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn-primary{background:var(--ink-bg);color:var(--ink-fg)}
 .btn-primary:hover{background:var(--ink-hover)}
-.btn-brand{background:var(--brand);color:#fff}
-.btn-brand:hover{background:var(--brand-hover)}
+.btn-brand{background:linear-gradient(180deg,#f4575e,#e24148);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.14) inset,0 4px 14px rgba(240,75,82,.22)}
+.btn-brand:hover{background:linear-gradient(180deg,#ff646b,#ef4a51)}
 .btn-ghost{background:transparent;border-color:var(--border-strong);color:var(--text-2)}
 .btn-ghost:hover{background:var(--surface-2);color:var(--text)}
 .btn-danger{background:transparent;border-color:var(--brand-line);color:var(--danger-text)}
@@ -309,6 +312,11 @@ select.inp{cursor:pointer}
 .stat{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:15px 16px;display:flex;flex-direction:column;gap:9px;min-width:0}
 .stat-top{display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:12px;font-weight:550}
 .stat-ico{width:24px;height:24px;border-radius:6px;background:var(--brand-soft);color:var(--brand-text);display:inline-flex;align-items:center;justify-content:center}
+.stat-ico.si-red{background:var(--brand-soft);color:var(--brand-text)}
+.stat-ico.si-green{background:var(--ok-bg);color:var(--ok-text)}
+.stat-ico.si-blue{background:var(--info-bg);color:var(--info-text)}
+.stat-ico.si-amber{background:var(--warn-bg);color:var(--warn-text)}
+.stat-ico.si-neutral{background:var(--surface-2);color:var(--text-2)}
 .stat-val{font-size:26px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;word-break:normal}
 .stat-unit{font-size:13px;color:var(--muted);font-weight:500}
 .stat-sub{font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:10px;flex-wrap:wrap;line-height:1.4}
@@ -865,12 +873,6 @@ function setEnginePill(state){
   if (state === 'running') pill.classList.add('running');
   if (state === 'error') pill.classList.add('error');
   const t = $('#enginePillText'); if (t) t.textContent = '引擎 ' + (state || 'idle');
-  const eb = $('#engineBtn');
-  if (eb){
-    eb.disabled = (state === 'running');
-    const span = eb.querySelector('span');
-    if (span) span.textContent = state === 'running' ? '引擎运行中' : '启动引擎';
-  }
 }
 function renderSkeleton(tab){
   $('#main').innerHTML = '<div class="page-wrap">' + pageHead(tab) +
@@ -1028,19 +1030,19 @@ async function vDash(seq){
 
   $('#main').innerHTML = head + `<div class="page-wrap">
   <div class="stat-grid">
-    <div class="stat"><div class="stat-top"><span class="stat-ico">` + titleIcon('findings') + `</span>发现总数</div>
+    <div class="stat"><div class="stat-top"><span class="stat-ico si-red">` + titleIcon('findings') + `</span>发现总数</div>
       <div class="stat-val">${esc(findings.length)}</div>
       <div class="stat-sub" style="gap:8px"><span class="t-err">严重+高危 ${esc(nCrit + nHigh)}</span><span class="t-warn">中危 ${esc(nMed)}</span><span class="t-info">低危 ${esc(nLow)}</span><span>信息 ${esc(nInfo)}</span></div></div>
-    <div class="stat"><div class="stat-top"><span class="stat-ico">` + titleIcon('assets') + `</span>资产覆盖</div>
+    <div class="stat"><div class="stat-top"><span class="stat-ico si-green">` + titleIcon('assets') + `</span>资产覆盖</div>
       <div class="stat-val">${esc(covTested)}<span class="stat-unit">/ ${esc(covTotal)}</span></div>
       <div class="stat-sub"><span>覆盖率 ${esc(covPct)}%</span></div></div>
-    <div class="stat"><div class="stat-top"><span class="stat-ico">` + titleIcon('traffic') + `</span>流量交互</div>
+    <div class="stat"><div class="stat-top"><span class="stat-ico si-blue">` + titleIcon('traffic') + `</span>流量交互</div>
       <div class="stat-val">${esc(fmtNum(d.traffic ? d.traffic.requests : 0))}</div>
       <div class="stat-sub"><span>${esc(hostsN)} 个活跃主机</span></div></div>
-    <div class="stat"><div class="stat-top"><span class="stat-ico">` + titleIcon('llm') + `</span>Token 用量</div>
+    <div class="stat"><div class="stat-top"><span class="stat-ico si-amber">` + titleIcon('llm') + `</span>Token 用量</div>
       <div class="stat-val" title="${esc(fmtNum(tokAll))} tokens">${esc(fmtTok(tokAll))}</div>
       <div class="stat-sub"><span>调用 ${esc(fmtNum(ut.calls || 0))} 次 · 失败 ${esc(ut.errors || 0)}</span></div></div>
-    <div class="stat"><div class="stat-top"><span class="stat-ico">` + titleIcon('dash') + `</span>引擎状态</div>
+    <div class="stat"><div class="stat-top"><span class="stat-ico si-neutral">` + titleIcon('dash') + `</span>引擎状态</div>
       <div class="stat-val" style="font-size:23px">${esc(engState)}</div>
       <div class="stat-sub"><span id="dashRetestText">复测 ${esc(retestSt)}</span></div></div>
   </div>
@@ -2285,6 +2287,65 @@ function openSkillForm(skill){
     }
   };
 }
+function openEngineDialog(){
+  if (!engList.length){
+    openDrawer('启动引擎', '没有可用的交战配置',
+      '<div class="empty">请先在 engagements/ 目录下添加交战 YAML 配置</div>');
+    return;
+  }
+  let opts = '<option value="">请选择要启动的交战…</option>';
+  engList.forEach(e => {
+    const running = e.engine === 'running' ? ' · 运行中' : '';
+    opts += '<option value="' + esc(e.name) + '"' + (e.name === eng ? ' selected' : '') + '>' +
+      esc(e.name) + (e.pack_title ? ' · ' + esc(e.pack_title) : '') + esc(running) + '</option>';
+  });
+  const body = '<div class="form-field" style="margin-bottom:12px"><label for="engLaunchSel">交战 engagement</label>' +
+    '<select id="engLaunchSel" class="inp" style="width:100%">' + opts + '</select></div>' +
+    '<div class="grid2 eq">' +
+      '<div class="form-field"><label for="engLaunchWorkers">并行 Worker 数</label>' +
+      '<input id="engLaunchWorkers" class="inp" type="number" min="1" max="16" value="4"></div>' +
+      '<div class="form-field"><label for="engLaunchBudget">总步数预算</label>' +
+      '<input id="engLaunchBudget" class="inp" type="number" min="1" value="80"></div>' +
+    '</div>' +
+    '<div style="display:flex;gap:18px;flex-wrap:wrap;margin:14px 0 4px">' +
+      '<label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-2)"><input id="engLaunchAgent" type="checkbox" checked> 多智能体团队（planner + workers）</label>' +
+      '<label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-2)"><input id="engLaunchTraffic" type="checkbox"> 流量留痕（MITM 代理 :8899）</label>' +
+    '</div>' +
+    '<div class="hint-text" style="padding:8px 0 0">引擎在后台运行，可在仪表盘查看实时活动流与引擎状态；同一交战重复启动会返回 already-running。</div>' +
+    '<div class="drawer-foot"><button class="btn btn-brand" id="engLaunchGo">启动引擎</button>' +
+    '<button class="btn btn-ghost" data-act="close-modal">取消</button></div>';
+  openDrawer('启动引擎', '选择交战并配置引擎参数', body);
+  const sel = document.getElementById('engLaunchSel');
+  if (sel && !sel.value && engList.length === 1) sel.value = engList[0].name;
+  document.getElementById('engLaunchGo').onclick = async () => {
+    const name = (document.getElementById('engLaunchSel').value || '').trim();
+    if (!name){ toast('请选择要启动的交战', 'err'); return; }
+    const workers = Math.max(1, Math.min(16, parseInt(document.getElementById('engLaunchWorkers').value || '4', 10) || 4));
+    const budget = Math.max(1, parseInt(document.getElementById('engLaunchBudget').value || '80', 10) || 80);
+    const agent = document.getElementById('engLaunchAgent').checked;
+    const traffic = document.getElementById('engLaunchTraffic').checked;
+    const btn = document.getElementById('engLaunchGo');
+    btn.disabled = true;
+    try {
+      const r = await postJSON('/api/engagements/' + encodeURIComponent(name) + '/engine',
+        {agent, workers, budget, traffic});
+      toast('引擎：' + ((r && r.status) || 'ok') + ' · ' + name, (r && r.status) === 'error' ? 'err' : 'ok');
+      closeOverlay();
+      if (eng !== name){
+        eng = name;
+        sessionStorage.setItem('camty_eng', eng);
+        $('#engSel').value = eng;
+        liveMap = {};
+        qaSel = 0;
+        Object.keys(tstate).forEach(k => { delete tstate[k]; });
+      }
+      switchTab('dash');
+    } catch (e) {
+      if (String(e && e.message) !== 'unauthorized') toast('启动引擎失败：' + (e && e.message ? e.message : e), 'err');
+      btn.disabled = false;
+    }
+  };
+}
 function openToolForm(){
   const body = '<div class="form-field" style="margin-bottom:12px"><label for="toolName">工具名（适配器 binary 名或自定义命令名）</label>' +
     '<input id="toolName" class="inp" placeholder="如 nuclei / httpx / 自定义名称" autocomplete="off"></div>' +
@@ -2339,7 +2400,7 @@ function buildPalette(){
       }});
   });
   const cross = titleIcon('rules');
-  palAll.push({group: '快捷操作', label: '启动引擎（当前交战）', hint: '在后台启动多智能体引擎', icon: titleIcon('commands'), run: () => $('#engineBtn').click()});
+  palAll.push({group: '快捷操作', label: '启动引擎…', hint: '选择交战并配置参数后启动', icon: titleIcon('commands'), run: openEngineDialog});
   palAll.push({group: '快捷操作', label: '导出当前交战报告', hint: '在新标签页打开 HTML 报告', icon: SVG.report, run: openReport});
   palAll.push({group: '快捷操作', label: '注入转向指令（人在环路）', hint: '聚焦顶栏转向输入框', icon: cross, run: () => $('#steerInput').focus()});
   palAll.push({group: '快捷操作', label: '切换深色 / 浅色主题', hint: '切换界面外观', icon: SVG.moon, run: () => $('#themeBtn').click()});
@@ -2607,16 +2668,7 @@ $('#steerInput').onkeydown = async ev => {
     if (String(e && e.message) !== 'unauthorized') toast('注入转向失败：' + (e && e.message ? e.message : e), 'err');
   }
 };
-$('#engineBtn').onclick = async () => {
-  if (!eng){ toast('请先选择交战', 'info'); return; }
-  try {
-    const r = await postJSON(engURL('/engine'), {});
-    toast('引擎：' + ((r && r.status) || 'ok'), (r && r.status) === 'error' ? 'err' : 'ok');
-    render();
-  } catch (e) {
-    if (String(e && e.message) !== 'unauthorized') toast('启动引擎失败：' + (e && e.message ? e.message : e), 'err');
-  }
-};
+$('#engineBtn').onclick = openEngineDialog;
 
 if (!sessionStorage.getItem('camty_token')) {
   location.replace('/login');
