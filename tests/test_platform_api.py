@@ -543,5 +543,142 @@ class TestSkillFilesAndToolOverrides(_PlatformBase):
         self.assertNotEqual(REGISTRY["nuclei"].tool_def()["function"]["description"], "自定义说明")
 
 
+class TestSkillImport(_PlatformBase):
+    def setUp(self):
+        super().setUp()
+        self.skill_root = Path(self.tmp) / "user-skills"
+        os.environ["CAMTY_SKILL_USER_DIR"] = str(self.skill_root)
+
+    def _zip(self, entries: dict) -> bytes:
+        import io
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, data in entries.items():
+                zf.writestr(name, data)
+        return buf.getvalue()
+
+    def _post_zip(self, data: bytes, overwrite: bool = False):
+        return self.client.post(
+            "/api/platform/skills/import", headers=self.auth,
+            params={"overwrite": "true" if overwrite else "false"},
+            files={"file": ("skill.zip", data, "application/zip")})
+
+    def _post_md(self, text: str, filename: str = "my-skill.md", overwrite: bool = False):
+        return self.client.post(
+            "/api/platform/skills/import", headers=self.auth,
+            params={"overwrite": "true" if overwrite else "false"},
+            files={"file": (filename, text.encode("utf-8"), "text/markdown")})
+
+    def test_import_zip_extracts_skill_tree(self):
+        skill_md = "\n".join([
+            "---", "name: zip-skill", "description: ZIP 导入技能", "---", "",
+            "# 正文", "步骤", ""])
+        data = self._zip({
+            "zip-skill/SKILL.md": skill_md.encode("utf-8"),
+            "zip-skill/references/notes.md": b"# notes\n",
+            "zip-skill/scripts/check.py": b"print('hi')\n",
+            "__MACOSX/zip-skill/._SKILL.md": b"junk",
+            "other/ignore.txt": b"ignored",
+        })
+        resp = self._post_zip(data)
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(len(body["imported"]), 1)
+        item = body["imported"][0]
+        self.assertEqual(item["name"], "zip-skill")
+        self.assertEqual(item["files"], 3)
+        self.assertEqual(item["description"], "ZIP 导入技能")
+        target = self.skill_root / "zip-skill"
+        self.assertTrue((target / "SKILL.md").is_file())
+        self.assertTrue((target / "references" / "notes.md").is_file())
+        self.assertTrue((target / "scripts" / "check.py").is_file())
+        self.assertFalse((target / "other").exists())
+        self.assertTrue((target / ".user").is_file())
+        skills = self.client.get("/api/system/skills", headers=self.auth).json()["skills"]
+        self.assertTrue(any(s["dir"] == "zip-skill" and s["user"] for s in skills))
+
+    def test_import_zip_root_skill_md(self):
+        data = self._zip({
+            "SKILL.md": ("---\nname: flat-skill\ndescription: root\n---\n\nbody").encode("utf-8"),
+            "extra.txt": b"x",
+        })
+        resp = self._post_zip(data)
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertEqual(resp.json()["imported"][0]["name"], "flat-skill")
+        self.assertTrue((self.skill_root / "flat-skill" / "extra.txt").is_file())
+
+    def test_import_zip_uses_dir_name_when_no_frontmatter(self):
+        data = self._zip({"folder-skill/SKILL.md": "# 标题\n\n第一行说明\n".encode("utf-8")})
+        resp = self._post_zip(data)
+        self.assertEqual(resp.status_code, 200, resp.text)
+        item = resp.json()["imported"][0]
+        self.assertEqual(item["name"], "folder-skill")
+        self.assertEqual(item["description"], "标题")
+
+    def test_import_zip_rejects_bad_archives(self):
+        r = self._post_zip(self._zip({"a/readme.txt": b"x"}))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("SKILL.md", r.json()["detail"])
+        r = self._post_zip(self._zip({"../evil/SKILL.md": b"x"}))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("非法路径", r.json()["detail"])
+        r = self._post_zip(b"not a zip")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/platform/skills/import", headers=self.auth,
+                             files={"file": ("evil.exe", b"x", "application/octet-stream")})
+        self.assertEqual(r.status_code, 400)
+
+    def test_import_markdown_with_and_without_frontmatter(self):
+        r = self._post_md("---\nname: md-skill\ndescription: MD 导入\n---\n\n# 正文\n1. 步骤")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["imported"][0]["name"], "md-skill")
+        md = (self.skill_root / "md-skill" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("name: md-skill", md)
+        self.assertIn("# 正文", md)
+        r = self._post_md("# 我的检查清单\n\n第一步", filename="plain-skill.md")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["imported"][0]["name"], "plain-skill")
+        md = (self.skill_root / "plain-skill" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("name: plain-skill", md)
+        self.assertIn("我的检查清单", md)
+
+    def test_import_conflicts_and_overwrite(self):
+        md = "---\nname: dup-skill\ndescription: d\n---\n\nv1"
+        self.assertEqual(self._post_md(md).status_code, 200)
+        r = self._post_md(md.replace("v1", "v2"))
+        self.assertEqual(r.status_code, 409)
+        r = self._post_md(md.replace("v1", "v2"), overwrite=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["imported"][0]["overwritten"])
+        self.assertIn("v2", (self.skill_root / "dup-skill" / "SKILL.md").read_text(encoding="utf-8"))
+        r = self._post_md("---\nname: api-security\ndescription: x\n---\n\ny", overwrite=True)
+        self.assertEqual(r.status_code, 409)
+
+    def test_import_multiple_files_partial_success(self):
+        data = self._zip({"ok-skill/SKILL.md":
+                          ("---\nname: ok-skill\ndescription: ok\n---\n\nbody").encode("utf-8")})
+        r = self.client.post(
+            "/api/platform/skills/import", headers=self.auth,
+            files=[("file", ("ok.zip", data, "application/zip")),
+                   ("file", ("bad.zip", b"broken", "application/zip"))])
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(len(body["imported"]), 1)
+        self.assertEqual(len(body["errors"]), 1)
+
+    def test_imported_skill_is_retrievable_by_lookup(self):
+        from camty.adapters.skill_lookup import SkillLookupAdapter
+
+        data = self._zip({
+            "lookup-skill/SKILL.md": ("---\nname: lookup-skill\ndescription: 越权测试专用\n---\n\n"
+                                      "# 越权测试\n检查 IDOR 与强制浏览。").encode("utf-8")})
+        self.assertEqual(self._post_zip(data).status_code, 200)
+        result = SkillLookupAdapter().run({"name": "lookup-skill"}, None)
+        self.assertIn("lookup-skill", result.summary)
+        self.assertTrue(result.data["hits"])
+
+
 if __name__ == "__main__":
     unittest.main()

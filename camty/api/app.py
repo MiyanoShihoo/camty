@@ -33,7 +33,7 @@ from camty.report import write_report
 from camty.traffic import TrafficProxy
 from camty.api.ui import LOGIN_PAGE as _LOGIN_PAGE, PAGE as _PAGE
 
-app = FastAPI(title="Camty", version="0.5.0")
+app = FastAPI(title="Camty", version="0.5.1")
 _ENGAGEMENTS: dict[str, Engagement] = {}
 _ENGINE_STATE: dict[str, dict] = {}
 _RETEST_STATE: dict[str, dict] = {}

@@ -45,6 +45,6 @@ python -m camty panel                        # start the browser console
 - Platform database: `~/.camty/platform.db` (agents, MCP, notify channels, task templates, conversations, recording, intercept rules, settings)
 - Credential vault: `keys.json` (encrypted with `CAMTY_MASTER_KEY` when set)
 
-[![Full regression: 641 tests passed](https://img.shields.io/badge/tests-641%20passed-brightgreen)](https://github.com/MiyanoShihoo/camty/releases)
+[![Full regression: 649 tests passed](https://img.shields.io/badge/tests-649%20passed-brightgreen)](https://github.com/MiyanoShihoo/camty/releases)
 
-Full regression: `python -m pytest tests/ -q` → 641-test self check passed (1 skipped); this branch contains 38 suites. The 641 tests (full suite) passed on Windows.
+Full regression: `python -m pytest tests/ -q` → 649-test self check passed (1 skipped); this branch contains 38 suites. The 649 tests (full suite) passed on Windows.

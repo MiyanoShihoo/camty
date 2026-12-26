@@ -947,6 +947,58 @@ def register(app, app_mod) -> None:
         finally:
             store.close()
 
+    # ================= 平台：Skill 导入（Markdown / ZIP） =================
+
+    @app.post("/api/platform/skills/import")
+    async def platform_skill_import(request: Request, overwrite: bool = False):
+        """导入用户技能：multipart 字段 file（.zip 自动解压释放，.md 单文件导入）。"""
+        from camty import skill_import
+        from camty.adapters.skill_lookup import SkillLookupAdapter, user_skills_dir
+
+        form = await request.form()
+        uploads = [v for k, v in form.multi_items() if k == "file"]
+        if not uploads:
+            raise HTTPException(400, "缺少上传文件（表单字段 file）")
+        root = user_skills_dir()
+        try:
+            user_root = root.resolve()
+        except OSError:
+            user_root = root
+        builtin_roots = []
+        for other in SkillLookupAdapter()._roots():
+            try:
+                if other.resolve() != user_root:
+                    builtin_roots.append(other)
+            except OSError:
+                continue
+        imported, errors = [], []
+        for upload in uploads:
+            filename = getattr(upload, "filename", "") or "skill.md"
+            data = await upload.read()
+            lower = filename.lower()
+            try:
+                if lower.endswith(".zip"):
+                    result = skill_import.import_zip(
+                        data, root, builtin_roots, overwrite=overwrite,
+                        fallback_name=Path(filename).stem)
+                elif lower.endswith((".md", ".markdown", ".txt")):
+                    result = skill_import.import_markdown(
+                        filename, data, root, builtin_roots, overwrite=overwrite)
+                else:
+                    errors.append(f"{filename}: 仅支持 .zip 或 .md 文件")
+                    continue
+                imported.append(result)
+            except skill_import.SkillImportError as exc:
+                errors.append(f"{filename}: {exc}")
+            except OSError as exc:
+                errors.append(f"{filename}: 写入失败 {exc}")
+        if not imported and errors:
+            first = errors[0]
+            if "已存在同名内置技能" in first or "已存在" in first or "请确认覆盖" in first:
+                raise HTTPException(409, "；".join(errors))
+            raise HTTPException(400, "；".join(errors))
+        return {"imported": imported, "errors": errors}
+
     # ================= 平台：Skill 文件管理（用户技能目录） =================
 
     def _skill_root_dir(name: str, user_only: bool = False) -> tuple[Path, bool]:

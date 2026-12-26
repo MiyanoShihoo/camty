@@ -45,6 +45,6 @@ python -m camty panel                        # 启动浏览器控制台
 - 平台库：`~/.camty/platform.db`（Agent、MCP、通知渠道、任务模板、对话、录制、拦截规则、设置）
 - 密钥库：`keys.json`（支持 `CAMTY_MASTER_KEY` 加密）
 
-[![全量回归：641 项测试通过](https://img.shields.io/badge/tests-641%20passed-brightgreen)](https://github.com/MiyanoShihoo/camty/releases)
+[![全量回归：649 项测试通过](https://img.shields.io/badge/tests-649%20passed-brightgreen)](https://github.com/MiyanoShihoo/camty/releases)
 
-全量回归：`python -m pytest tests/ -q` → 641 项自检全部通过（1 项跳过），包含 641 项测试；本分支包含 38 个套件。
+全量回归：`python -m pytest tests/ -q` → 649 项自检全部通过（1 项跳过），包含 649 项测试；本分支包含 38 个套件。

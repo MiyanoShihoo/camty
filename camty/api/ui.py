@@ -1880,6 +1880,7 @@ async function vSkills(seq){
   lastSkills = skills;
   const head = pageHead('skills',
     '<button class="btn btn-brand" data-act="skill-add">+ 新增技能</button>' +
+    '<button class="btn btn-ghost" data-act="skill-import">导入技能</button>' +
     searchBox('skillsPage', '搜索技能名称或描述…') +
     '<button class="btn btn-ghost" data-act="refresh" title="重新加载">' + SVG.refresh + '</button>', 'Skill',
     '内置与用户技能库 · 共 ' + (d.total || skills.length) + ' 个技能 · 用户技能存放于 ~/.camty/skills');
@@ -2320,6 +2321,61 @@ function openSkillForm(skill){
       render();
     } catch (e) {
       if (String(e && e.message) !== 'unauthorized') toast('保存失败：' + (e && e.message ? e.message : e), 'err');
+      btn.disabled = false;
+    }
+  };
+}
+function openSkillImportForm(){
+  const body = '<div class="form-field" style="margin-bottom:12px"><label for="skImportFiles">选择文件（.zip 或 .md，可多选）</label>' +
+    '<input id="skImportFiles" class="inp" type="file" accept=".zip,.md,.markdown,.txt" multiple style="width:100%;padding:8px 10px"></div>' +
+    '<div class="hint-text" style="margin-bottom:12px">' +
+    '<b>ZIP 压缩包</b>：自动定位最浅层的 SKILL.md 作为技能根，解压释放该目录下的全部文件（references/scripts 等子目录一并保留）。<br>' +
+    '<b>Markdown 文件</b>：读取 frontmatter 的 name / description 与正文，生成 SKILL.md。<br>' +
+    '技能名取自 frontmatter <code>name</code>，缺失时取压缩包内目录名或文件名；同名内置技能不可覆盖。</div>' +
+    '<label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-2);margin-bottom:10px">' +
+    '<input id="skImportOverwrite" type="checkbox"> 覆盖已存在的同名用户技能</label>' +
+    '<div id="skImportResult" class="mt14"></div>' +
+    '<div class="drawer-foot"><button class="btn btn-brand" id="skImportGo">开始导入</button>' +
+    '<button class="btn btn-ghost" data-act="close-modal">关闭</button>' +
+    '<span class="dim">导入到 ~/.camty/skills/&lt;名称&gt;/，skill-lookup 立即可检索</span></div>';
+  openDrawer('导入技能', '从 ZIP 压缩包或 Markdown 文件安装用户技能', body);
+  document.getElementById('skImportGo').onclick = async () => {
+    const inp = document.getElementById('skImportFiles');
+    const files = Array.from(inp.files || []);
+    if (!files.length){ toast('请选择要导入的 .zip 或 .md 文件', 'err'); return; }
+    const overwrite = document.getElementById('skImportOverwrite').checked;
+    const fd = new FormData();
+    files.forEach(f => fd.append('file', f));
+    const token = sessionStorage.getItem('camty_token') || '';
+    const btn = document.getElementById('skImportGo');
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/platform/skills/import?overwrite=' + (overwrite ? 'true' : 'false'), {
+        method: 'POST', headers: token ? {'Authorization': 'Bearer ' + token} : {}, body: fd
+      });
+      let data = null;
+      try { data = await r.json(); } catch(e) { data = null; }
+      if (!r.ok){
+        const msg = (data && data.detail) ? String(data.detail) : ('HTTP ' + r.status);
+        toast('导入失败：' + msg, 'err');
+        document.getElementById('skImportResult').innerHTML = '<div class="callout">' + esc(msg) + '</div>';
+        btn.disabled = false;
+        return;
+      }
+      const imported = data.imported || [];
+      const errors = data.errors || [];
+      const okRows = imported.map(x =>
+        '<div class="mini-row"><span class="tag t-brand">' + esc(x.name) + '</span>' +
+        '<span style="margin-left:8px">' + esc(x.description || '') + '</span>' +
+        '<span class="dim mono" style="margin-left:auto">' + esc(x.files) + ' 个文件' + (x.overwritten ? ' · 已覆盖' : '') + '</span></div>').join('');
+      const errRows = errors.map(x => '<div class="callout" style="margin-top:8px">' + esc(x) + '</div>').join('');
+      document.getElementById('skImportResult').innerHTML =
+        '<div class="sec-h">导入结果</div><div class="mini-list">' + (okRows || '') + '</div>' + errRows;
+      toast(imported.length ? ('已导入 ' + imported.length + ' 个技能') : '导入失败', imported.length ? 'ok' : 'err');
+      if (imported.length){ loadEngs().catch(() => {}); }
+      btn.disabled = false;
+    } catch (e) {
+      toast('导入失败：' + (e && e.message ? e.message : e), 'err');
       btn.disabled = false;
     }
   };
@@ -3359,6 +3415,7 @@ document.addEventListener('click', ev => {
   const id = b.dataset.id;
 
   if (act === 'agent-add'){ openAgentCreateForm(); }
+  else if (act === 'skill-import'){ openSkillImportForm(); }
   else if (act === 'skill-files'){ openSkillFiles(b.dataset.name || ''); }
   else if (act === 'agent-open'){
     const key = b.dataset.key || '';

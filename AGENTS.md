@@ -8,11 +8,42 @@
 ```bash
 pip install -r requirements.txt          # 缺依赖时也可 pip install --target vendor <pkg>
 pip install -r requirements-dev.txt      # 测试/CI 依赖（pytest + httpx2），跑测试或复现 CI 时安装
-python -m pytest tests/ -q               # 全绿（约 605 项）= 环境完好
+python -m pytest tests/ -q               # 全绿（约 649 项）= 环境完好
 python -m camty keys list                # 已配置的 LLM provider
 ```
 
 无 LLM 时仍可跑确定性链（`run`/`auto`；`engine --no-agent` 退回确定性 pack plan）；`engine` 默认启用多智能体团队（planner + workers），`--agent` 模式与模型兜底审批需要先配置 provider（`python -m camty keys set ...`）。
+
+## 0.1 操作入口速查（控制台 / 平台 API）
+
+控制台（`python -m camty panel`，默认 `http://127.0.0.1:47232/`，Bearer token 见启动输出）与平台 API 提供以下管理能力（全部 `/api/*` 需 Bearer）：
+
+| 能力 | 控制台页签 | API |
+|---|---|---|
+| Agent 管理（提示词覆盖/版本/触发器） | Agent | `GET/POST /api/platform/agents`、`PUT /api/platform/agents/{key}/prompt`、`POST .../prompt/reset`、`POST /api/platform/agents/{key}/triggers` |
+| MCP 服务器（HTTP/SSE/stdio + 工具发现） | MCP | `GET/POST /api/platform/mcp`、`POST /api/platform/mcp/{id}/refresh` |
+| LLM 录制（请求/响应/耗时/Token） | LLM 录制 | `GET/POST /api/platform/llm/recording`、`GET /api/platform/llm/records`、`GET .../records/stats` |
+| 工作空间文件管理 | 工作空间 | `GET /api/platform/workspace/list`、`read`、`write`、`mkdir`、`upload`、`download`、`DELETE delete` |
+| 资产同步（ScopeSentry） | 资产同步 | `GET /api/platform/sync/scopesentry/status`、`POST .../datasource`、`GET .../projects`、`GET .../tasks`、`POST .../sync` |
+| 自由对话（多会话 + 态势上下文） | 自由对话 | `GET/POST /api/platform/chat/conversations`、`POST .../{id}/messages` |
+| 任务分类/模板/归档 | 任务页底部 | `GET/POST /api/platform/categories`、`templates`、`POST /api/platform/tasks/create`、`POST /api/platform/tasks/{name}/archive`、`task-archives` |
+| 资产拦截规则（全局 + 任务级 allow/block） | 拦截规则 | `GET/POST /api/platform/asset-rules`、`GET/POST /api/engagements/{name}/intercept-rules` |
+| 通知渠道与投递记录 | 通知推送 | `GET/POST /api/platform/notify/channels`、`POST .../channels/{id}/test`、`GET .../deliveries` |
+| 待审批队列（`approval.mode: panel`） | 审批记录 | `GET /api/platform/pending`、`POST /api/platform/pending/{id}` |
+| 工具说明覆盖 | 工具 | `GET/PUT /api/platform/tools/overrides` |
+| Skill 导入与文件管理 | Skill | `POST /api/platform/skills/import`（multipart `file`，`.zip` 自动解压 / `.md` 单文件）、`GET/PUT/DELETE /api/platform/skills/{name}/files/{path}` |
+| 引擎控制（暂停/停止/恢复） | 顶栏停止按钮 | `POST /api/engagements/{name}/control {"action":"pause|stop|resume"}` |
+| 目标与约束 | 仪表盘底部 | `GET/POST/PATCH/DELETE /api/engagements/{name}/goals`、`constraints` |
+| 发现编辑 / 流量清理 | 发现抽屉 / 流量页 | `PATCH/DELETE /api/engagements/{name}/findings/{fid}`、`DELETE /api/engagements/{name}/traffic` |
+
+**技能导入**：控制台 Skill 页「导入技能」支持上传 `.zip` 或 `.md`。ZIP 自动定位最浅层 `SKILL.md` 作为技能根并解压释放该目录全部文件（保留 `references/`、`scripts/` 等子目录）；技能名取自 frontmatter `name`（缺失取目录名/文件名），写入 `~/.camty/skills/<名称>/`，`skill-lookup` 立即可检索。同名内置技能不可覆盖；同名用户技能需 `?overwrite=true`。API 示例：
+
+```bash
+curl -X POST "http://127.0.0.1:47232/api/platform/skills/import?overwrite=false" \
+  -H "Authorization: Bearer $CAMTY_PANEL_TOKEN" -F "file=@my-skill.zip"
+```
+
+**平台库**：`~/.camty/platform.db`（`CAMTY_STATE_DIR` / `CAMTY_PLATFORM_DB` 可覆盖），存 Agent、MCP、通知渠道、任务模板、对话、录制、拦截规则与设置。
 
 ## 1. 核心概念（先懂这五个）
 
@@ -49,7 +80,7 @@ python -m camty audit engagements/<name>.yaml
 `--budget` 上限；引擎运行时长由交战窗口/墙钟等外部条件约束。侦察接力
 （`prior_knowledge_file`）与 `planner_skill` 为可选配置，跨实例复用上轮资产。
 
-## 3. 适配器速查（51 个；`requires_finding` = 需台账 verified 发现引用）
+## 3. 适配器速查（53 个；`requires_finding` = 需台账 verified 发现引用）
 
 | 类别 | 适配器（name → 用途） |
 |---|---|
