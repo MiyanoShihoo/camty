@@ -118,8 +118,10 @@ def _slug_name(decision: dict) -> str:
 
 def decompose(router: LLMRouter, text: str) -> dict:
     """任务描述 → 结构化决策（targets/constraints/goals）。LLM 失败抛 LLMError。"""
+    from camty import agents_catalog
+
     resp = router.chat(ROLE_DECIDE, [
-        {"role": "system", "content": GOALS_SYSTEM},
+        {"role": "system", "content": agents_catalog.effective_prompt("goals", GOALS_SYSTEM)},
         {"role": "user", "content": text},
     ], None, timeout=GOALS_TIMEOUT)
     content = resp.get("content") or ""

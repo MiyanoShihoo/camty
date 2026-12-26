@@ -99,8 +99,29 @@ class Engagement:
         self.assets = AssetGraph(self.db)
         self._load_state()
         self._apply_scope_extra()
+        self._apply_constraints_extra()
         self.scope = Scope(self.cfg.get("scope", {}))
+        self._wire_asset_intercept()
         self.ctx = RunContext(self.scope, self.audit, self.dir / "evidence", ledger=self.ledger, eng=self)
+
+    def _wire_asset_intercept(self) -> None:
+        """接入资产拦截规则检查器（全局 + 任务级规则；无平台库/无规则时不拦截）。"""
+        try:
+            from camty.guardrail import asset_intercept
+
+            self.scope.intercept_checker = lambda target: self._asset_intercept_reason(target)
+            _ = asset_intercept  # 引用保留：checker 惰性加载规则
+        except Exception:  # noqa: BLE001 - 拦截层故障不阻断交战（fail-open 有 scope 兜底）
+            self.scope.intercept_checker = None
+
+    def _asset_intercept_reason(self, target: str) -> str | None:
+        from camty.guardrail import asset_intercept
+
+        rules = asset_intercept.load_rules(self.name)
+        hit = asset_intercept.check(rules, target)
+        if hit:
+            return f"资产拦截：{hit[1]}"
+        return None
 
     def _load_pack(self, pack_name: str) -> dict:
         for root in (self.cfg_path.parent.parent, Path.cwd()):
@@ -119,6 +140,19 @@ class Engagement:
     def _load_state(self) -> None:
         self.context.update(self.db.load_context())
         self.ledger.findings = [Finding(**f) for f in self.db.load_findings()]
+
+    def _apply_constraints_extra(self) -> None:
+        """合并面板追加的操作约束（context.constraints_extra）到 cfg.constraints。"""
+        extra = self.context.get("constraints_extra") or []
+        if not isinstance(extra, list):
+            return
+        base = [c for c in (self.cfg.get("constraints") or [])
+                if not (isinstance(c, dict) and c.get("_panel"))]
+        merged = list(base)
+        for c in extra:
+            if isinstance(c, dict) and c.get("rule"):
+                merged.append({**c, "_panel": True})
+        self.cfg["constraints"] = merged
 
     def _apply_scope_extra(self) -> None:
         """合并面板追加的范围白名单（context.scope_extra）到 cfg.scope。"""

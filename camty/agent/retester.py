@@ -113,7 +113,13 @@ class RetestSession:
                 evidence_text = Path(finding.evidence).read_text(encoding="utf-8")[:4000]
             except OSError:
                 evidence_text = f"（原证据文件不可读: {finding.evidence}）"
-        system_prompt = RETESTER_SYSTEM.format(
+        from camty import agents_catalog
+
+        try:
+            retester_tpl = agents_catalog.effective_prompt("retester", RETESTER_SYSTEM)
+        except Exception:  # noqa: BLE001
+            retester_tpl = RETESTER_SYSTEM
+        system_prompt = retester_tpl.format(
                 finding=json.dumps(
                     {"id": finding.id, "kind": finding.kind, "target": finding.target,
                      "detail": finding.detail, "severity": finding.severity,

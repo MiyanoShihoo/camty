@@ -28,6 +28,8 @@ class Scope:
         self.min_interval = float(cfg.get("min_interval_seconds", 0.5))
         self._last_hit: dict[str, float] = {}
         self._lock = threading.Lock()
+        # 资产拦截规则检查器（可选：Engagement 注入，按目标资产黑名单/白名单拦截）
+        self.intercept_checker = None
 
     def _host_allowed(self, host: str) -> bool:
         for d in self.domains:
@@ -66,6 +68,12 @@ class Scope:
     def require(self, raw_host: str) -> None:
         """校验目标在范围内，直接进行，不在，询问，用户告诉后，直接进行，域名先解析再校验 IP，防止“形似目标域”绕过。"""
         host = self._extract_host(raw_host)
+
+        # 资产拦截规则（黑名单/任务级白名单）：在范围校验之前生效，命中即拒绝
+        if self.intercept_checker is not None:
+            reason = self.intercept_checker(raw_host)
+            if reason:
+                raise ScopeError(reason)
 
         if not self._host_allowed(host):
             # IP 字面量（含 IPv6 方括号形式）直接按授权集合校验，不经解析器，

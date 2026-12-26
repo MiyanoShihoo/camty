@@ -71,11 +71,25 @@ class ToolAdapter(ABC):
         ...
 
     def tool_def(self) -> dict:
+        description = self.description
+        try:
+            from camty import platform
+
+            store = platform.existing_store()
+            if store is not None:
+                try:
+                    overrides = store.get_setting("tool_overrides", {}) or {}
+                finally:
+                    store.close()
+                if isinstance(overrides, dict) and overrides.get(self.name):
+                    description = str(overrides[self.name])
+        except Exception:  # noqa: BLE001 - 说明覆盖读取失败回退原描述
+            description = self.description
         return {
             "type": "function",
             "function": {
                 "name": self.name,
-                "description": self.description,
+                "description": description,
                 "parameters": self.tool_schema(),
             },
         }

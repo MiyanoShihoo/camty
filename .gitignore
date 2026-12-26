@@ -70,3 +70,7 @@ engagements/*_series_results.md
 scripts/sqli_chain_next.py
 scripts/sqli_wait_provider.py
 scripts/sqli_series_supervisor.py
+
+# 平台库 / 归档目录（运行态数据，不入库）
+platform.db
+archives/

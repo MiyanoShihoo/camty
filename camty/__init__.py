@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 # vendor 依赖挂载：pip --target 装进仓库 vendor/ 的依赖优先于全局/用户 site
 # （CAMTY_NO_VENDOR=1 临时禁用，回退系统环境）

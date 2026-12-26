@@ -216,6 +216,19 @@ def _apply_stream_usage(usage: dict, raw) -> None:
         usage["completion_tokens"] = completion or 0
 
 
+def _record_llm(role: str, provider: str, model: str, messages: list[dict],
+                result: dict | None, *, ok: bool, error: str = "",
+                latency_ms: int = 0, engagement: str = "") -> None:
+    """LLM 调用录制钩子（best-effort，录制开关由 camty.recorder 控制）。"""
+    try:
+        from camty import recorder
+
+        recorder.record(role, provider, model, messages, result, ok=ok,
+                        error=error, latency_ms=latency_ms, engagement=engagement)
+    except Exception:  # noqa: BLE001 - 录制失败绝不影响调用
+        pass
+
+
 class UsageLog:
     """LLM 调用记账：JSONL 追加（usage.jsonl，与 vault 同目录），线程安全。"""
 
@@ -537,6 +550,7 @@ class LLMRouter:
             attempt = 0
             while True:
                 self._throttle()
+                _started = time.monotonic()
                 try:
                     if cfg.kind == "anthropic":
                         result = self._chat_anthropic(cfg, model, messages, tools, timeout)
@@ -554,9 +568,16 @@ class LLMRouter:
                         prompt_tokens=usage.get("prompt_tokens", 0),
                         completion_tokens=usage.get("completion_tokens", 0),
                         ok=True)
+                    _record_llm(role, cfg.name, model, messages, result, ok=True,
+                                latency_ms=int((time.monotonic() - _started) * 1000),
+                                engagement=getattr(self, "engagement", ""))
                     return result
                 except LLMError as exc:
                     self.usage.record(role, cfg.name, model, ok=False, error=str(exc))
+                    _record_llm(role, cfg.name, model, messages, None, ok=False,
+                                error=str(exc),
+                                latency_ms=int((time.monotonic() - _started) * 1000),
+                                engagement=getattr(self, "engagement", ""))
                     last_exc = exc
                     attempt += 1
                     message = str(exc)

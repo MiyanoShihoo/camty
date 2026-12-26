@@ -68,6 +68,13 @@ def decide_confirm(eng, adapter, args: dict, router=None) -> tuple[bool, str, st
     mode = (eng.cfg.get("approval", {}) or {}).get("mode", "")
     if mode == "auto":
         return True, "auto", "审批模式 auto"
+    if mode == "panel":
+        from camty.guardrail import pending as pending_mod
+
+        approve, reason = pending_mod.request(
+            getattr(eng, "name", ""), adapter.name, args,
+            getattr(adapter, "description", ""))
+        return approve, "panel", reason
     if mode == "model":
         if router is None:
             return False, "model", "审批模式 model 但未配置 LLM，保守拒绝"

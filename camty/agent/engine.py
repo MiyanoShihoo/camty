@@ -262,6 +262,9 @@ class Engine:
               f"workers: {self.n_workers} | 预算 {budget_text}")
         rounds = 0
         while self._steps < self.max_total_steps:
+            if self._should_stop():
+                print("[engine] 收到停止/暂停指令，收束")
+                break
             rounds += 1
             try:
                 spawned = self._plan_round(goal)
@@ -301,6 +304,17 @@ class Engine:
                 break
         self._print_summary()
         return self._objective_met(goal)
+
+    def _should_stop(self) -> bool:
+        """检查面板/外部写入的停止/暂停标记（context.stop_requested）。"""
+        try:
+            flag = (self.eng.context or {}).get("stop_requested")
+            if not flag:
+                # 跨进程：直接读 state.db context（面板写的是另一个进程）
+                flag = self.eng.db.load_context().get("stop_requested")
+            return bool(flag)
+        except Exception:  # noqa: BLE001 - 读取失败不阻断引擎
+            return False
 
     def _ensure_goal(self) -> dict:
         overview = self.graph.overview()
@@ -398,7 +412,7 @@ class Engine:
         )
         try:
             resp = self.router.chat(ROLE_DECIDE, [
-                {"role": "system", "content": PLANNER_SYSTEM + self._planner_skill_block()},
+                {"role": "system", "content": self._planner_prompt() + self._planner_skill_block()},
                 {"role": "user", "content": prompt},
             ], None, timeout=PLAN_TIMEOUT)
             data = _parse_json_content(resp.get("content", "") or "")
@@ -470,6 +484,24 @@ class Engine:
             print("[plan] LLM 输出空 todolist，保留既有计划不覆写")
             return
         self.todolist.replace(merged)
+
+    def _planner_prompt(self) -> str:
+        """规划者 system 提示词（支持控制台 Agent 覆盖）。"""
+        try:
+            from camty import agents_catalog
+
+            return agents_catalog.effective_prompt("planner", PLANNER_SYSTEM)
+        except Exception:  # noqa: BLE001 - 覆盖读取失败回退内置提示词
+            return PLANNER_SYSTEM
+
+    def _worker_prompt(self) -> str:
+        """worker system 模板（支持控制台 Agent 覆盖；须保留 {intent}/{payload}/{ledger} 占位符）。"""
+        try:
+            from camty import agents_catalog
+
+            return agents_catalog.effective_prompt("worker", WORKER_SYSTEM)
+        except Exception:  # noqa: BLE001
+            return WORKER_SYSTEM
 
     def _planner_skill_block(self) -> str:
         """planner_skill 配置的方法论块（惰性加载，进程内缓存）。
@@ -620,7 +652,7 @@ class Engine:
         """并行领完所有 pending 意图（批大小受剩余预算钳制，防并行越界）。"""
         completed = []
         while True:
-            if self._steps >= self.max_total_steps:
+            if self._steps >= self.max_total_steps or self._should_stop():
                 break
             intents = self.graph.intents_pending()
             if not intents:
@@ -877,11 +909,19 @@ class Engine:
         item_id = payload.get("item_id") if isinstance(payload, dict) else None
         constraints = constraints_prompt(self.eng.cfg)
         blackboard = Blackboard(self.eng).summary()
-        worker_system = WORKER_SYSTEM.format(
-            intent=intent["title"],
-            payload=json.dumps(payload, ensure_ascii=False)[:800],
-            ledger=ledger_digest(self.eng),
-        )
+        try:
+            worker_system = self._worker_prompt().format(
+                intent=intent["title"],
+                payload=json.dumps(payload, ensure_ascii=False)[:800],
+                ledger=ledger_digest(self.eng),
+            )
+        except (KeyError, IndexError, ValueError):
+            # 覆盖提示词占位符损坏 → 回退内置模板（不中断执行）
+            worker_system = WORKER_SYSTEM.format(
+                intent=intent["title"],
+                payload=json.dumps(payload, ensure_ascii=False)[:800],
+                ledger=ledger_digest(self.eng),
+            )
         if blackboard:
             worker_system += f"\n{blackboard}\n"
         if constraints:

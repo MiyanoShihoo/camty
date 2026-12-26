@@ -33,7 +33,7 @@ from camty.report import write_report
 from camty.traffic import TrafficProxy
 from camty.api.ui import LOGIN_PAGE as _LOGIN_PAGE, PAGE as _PAGE
 
-app = FastAPI(title="Camty", version="0.4.0")
+app = FastAPI(title="Camty", version="0.5.0")
 _ENGAGEMENTS: dict[str, Engagement] = {}
 _ENGINE_STATE: dict[str, dict] = {}
 _RETEST_STATE: dict[str, dict] = {}
@@ -241,8 +241,12 @@ def start_engine(name: str, req: EngineRequest):
     def _run():
         proxy = None
         try:
+            import time as _time
+
             from camty.llm.router import LLMRouter
 
+            eng.context.pop("stop_requested", None)
+            eng.context["engine_started_ts"] = _time.strftime("%Y-%m-%d %H:%M:%S")
             router = LLMRouter() if req.agent else None
             if req.traffic:
                 proxy = TrafficProxy(eng, port=8899)
@@ -253,6 +257,17 @@ def start_engine(name: str, req: EngineRequest):
             eng.save_state()
             with _ENGINE_LOCK:
                 _ENGINE_STATE[name] = {"status": "done" if ok else "stopped"}
+            try:
+                from camty import notify as notify_mod
+
+                findings = [asdict(f) for f in eng.ledger.findings]
+                notify_mod.push_findings(eng, findings)
+                notify_mod.send_event(
+                    eng, "engine_done",
+                    f"[Camty] 交战 {eng.name} 引擎结束：{'完成' if ok else '未达成'} · "
+                    f"发现 {len(findings)} 项")
+            except Exception:  # noqa: BLE001 - 通知失败不影响引擎结果
+                logging.exception("引擎结束通知失败: %s", name)
         except Exception as exc:  # noqa: BLE001
             logging.exception("面板引擎后台执行失败: %s", name)
             with _ENGINE_LOCK:
@@ -1011,3 +1026,9 @@ def login_page():
 @app.get("/", response_class=HTMLResponse)
 def index():
     return HTMLResponse(_PAGE)
+
+
+# ---- 平台扩展 API（Agent/MCP/通知/任务管理/工作空间/对话/LLM 录制/资产同步/拦截规则）----
+from camty.api.platform_api import register as _register_platform_api  # noqa: E402
+
+_register_platform_api(app, sys.modules[__name__])
